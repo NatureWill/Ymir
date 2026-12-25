@@ -1,0 +1,145 @@
+import { InputError, isObject, type Workcell } from '../../sim/contract';
+import type { Natura1Block, Natura1Entry, Natura1Trace } from '../../sim/recording';
+import type { Actuator, Geometry, Natura1Controller, Natura1Profile } from './controller';
+import {
+  admit,
+  admitted,
+  EntrySettle,
+  entryPeriods,
+  entryRows,
+  entryTimeoutTicks,
+  publicationTicks,
+  reconstruct,
+  replyTicks,
+  settleConfirmTicks,
+} from './profile';
+
+// Returns the tick block 0 starts: after the move and its settle wait, or the horizon if it cut them.
+function entered(entry: Natura1Entry, first: number[], horizon: number, spec: Workcell) {
+  const target = admit(spec, first),
+    periods = entry.durationTicks / publicationTicks,
+    moving = entry.startTick + publicationTicks,
+    settled = moving + publicationTicks * entry.submitted.length;
+  // Offline readers lack the training FK, so the Arm terms of the duration rule are not rechecked.
+  if (
+    !Number.isSafeInteger(periods) ||
+    publicationTicks * (1 + periods) + settleConfirmTicks >= entryTimeoutTicks ||
+    periods < entryPeriods(undefined, entry.measured, target)
+  )
+    throw new InputError('/natura-1/entry', 'Entry duration violates the profile');
+  const plan = entryRows(entry.measured, target, periods);
+  if (
+    !admitted(
+      entry.submitted,
+      entry.submitted.map((_, i) => plan[Math.min(i, periods)]),
+      spec
+    )
+  )
+    throw new InputError('/natura-1/entry', 'Entry targets differ from the profile');
+  if (settled >= horizon) {
+    if (entry.submitted.length !== Math.max(0, Math.ceil((horizon - moving) / publicationTicks)))
+      throw new InputError('/natura-1/entry', 'Entry ends before the horizon without starting block 0');
+    return horizon;
+  }
+  if (
+    settled - moving - entry.durationTicks < settleConfirmTicks ||
+    settled - entry.startTick >= entryTimeoutTicks
+  )
+    throw new InputError('/natura-1/entry', 'Entry settle wait violates the profile');
+  return settled;
+}
+
+// Joint PCHIP holds the last target through each reply wait and moves to the first block through an entry.
+class Pchip implements Natura1Controller {
+  readonly header = {};
+  // The last dispatched row of the previous block.
+  private previous?: number[];
+  // The dispatched rows of the accepted reply, kept through the entry.
+  private rows?: number[][];
+  private plan?: number[][];
+  private settle?: EntrySettle;
+  constructor(
+    private spec: Workcell,
+    private geometry?: Geometry,
+    private entry?: Natura1Entry
+  ) {}
+  wait() {
+    return replyTicks;
+  }
+  exposures(step: number, start: number) {
+    return [120, 240, 360, 480].map((offset) => start + (step ? 2 * publicationTicks : 0) + offset);
+  }
+  private follow(action: number[][]) {
+    const rows = reconstruct(action, this.previous);
+    this.previous = rows.at(-1);
+    return rows;
+  }
+  async coast(run: Actuator, until: number) {
+    await run.submit([], until);
+  }
+  async apply(run: Actuator, trace: Natura1Trace, action: number[][]) {
+    const block = trace.blocks.at(-1)!;
+    const rows = (this.rows ??= this.follow(action));
+    if (!block.step && !(await this.enter(run, trace))) return;
+    this.rows = undefined;
+    block.startTick = run.tick;
+    block.submitted = await run.submit(rows, run.tick + publicationTicks * rows.length);
+    return rows;
+  }
+  // Plans the entry from the measured state to the projected first target, moves, then renews the endpoint
+  // every Action period until feedback settles. Resolves true once block 0 may start.
+  private async enter(run: Actuator, trace: Natura1Trace) {
+    const entry = trace.entry;
+    if (!entry) {
+      const target = admit(this.spec, this.rows![0]),
+        periods = entryPeriods(this.geometry, run.measured, target);
+      this.plan = entryRows(run.measured, target, periods);
+      trace.entry = {
+        startTick: run.tick,
+        measured: [...run.measured],
+        durationTicks: periods * publicationTicks,
+        submitted: [],
+      };
+      // Planning runs off the Action clock; the first entry target leaves at the next 30 Hz tick.
+      await run.submit([], run.tick + publicationTicks);
+      return false;
+    }
+    const plan = this.plan!;
+    if (!this.settle) {
+      this.settle = new EntrySettle(run.tick + (plan.length - 1) * publicationTicks);
+      entry.submitted.push(...(await run.submit(plan, run.tick + plan.length * publicationTicks)));
+      return false;
+    }
+    if (run.tick - entry.startTick >= entryTimeoutTicks)
+      throw new Error('Natura-1 entry exceeded its 5 s planning, motion and feedback stability limit');
+    if (this.settle.offer(run.tick, run.measured)) return true;
+    entry.submitted.push(...(await run.submit([plan.at(-1)!], run.tick + publicationTicks)));
+    return false;
+  }
+  replay(_block: Natura1Block, action: number[][], tick: number, horizon: number) {
+    const first = !this.previous,
+      rows = this.follow(action);
+    return { start: first ? entered(this.entry!, rows[0], horizon, this.spec) : tick, rows, offset: 0 };
+  }
+}
+export const pchip: Natura1Profile = {
+  start: (spec, geometry) => new Pchip(spec, geometry),
+  read(trace, spec, horizon) {
+    const entry = trace.entry;
+    if (trace.profile !== undefined || trace.heldCommand !== undefined)
+      throw new InputError('/natura-1/profile', 'Invalid Controller installation or initial HOLD');
+    // Profile @1 traces have no entry and run blocks back to back; they are refused here.
+    if (
+      horizon <= replyTicks ||
+      !isObject(entry) ||
+      entry.startTick !== replyTicks ||
+      !Array.isArray(entry.measured) ||
+      entry.measured.length !== 54 ||
+      !entry.measured.every(Number.isFinite) ||
+      !Number.isSafeInteger(entry.durationTicks) ||
+      !Array.isArray(entry.submitted)
+    )
+      throw new InputError('/natura-1/entry', 'Missing or invalid policy entry');
+    return new Pchip(spec, undefined, entry);
+  },
+};

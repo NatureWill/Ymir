@@ -1,0 +1,40 @@
+{
+  "massKg": 0.6,
+  "friction": [0.3, 0.004, 0.0001],
+  "color": "#8a9096",
+  "fixed": true,
+  "geoms": [
+    { "type": "box", "posM": [0, 0, 0.005], "halfSizeM": [0.13, 0.05, 0.005] },
+    { "type": "box", "posM": [0, 0.045, 0.03], "halfSizeM": [0.13, 0.005, 0.02] }
+  ],
+  "parts": [
+    {
+      "name": "lid",
+      "massKg": 0.03,
+      "color": "#c8b48c",
+      "posM": [0, 0.05, 0.06],
+      "geoms": [{ "type": "box", "posM": [0, -0.05, 0], "halfSizeM": [0.13, 0.05, 0.002] }],
+      "joint": { "type": "hinge", "axis": [-1, 0, 0], "range": [0, 1.5], "damping": 0.002, "stiffness": 0.05, "springRef": 1.2 }
+    },
+    {
+      "name": "tongue",
+      "massKg": 0.01,
+      "color": "#b49c70",
+      "posM": [0, -0.056, 0.01],
+      "geoms": [{ "type": "box", "posM": [0, 0, 0.025], "halfSizeM": [0.13, 0.002, 0.023] }],
+      "joint": { "type": "hinge", "axis": [1, 0, 0], "range": [0, 1.5], "damping": 0.001, "stiffness": 0.02, "springRef": 0.5 }
+    }
+  ],
+  "sites": [
+    { "name": "head", "part": "lid", "posM": [-0.12, -0.1, 0] },
+    { "name": "tail", "part": "lid", "posM": [0.12, -0.1, 0] }
+  ],
+  "seam": {
+    "parts": ["lid", "tongue"],
+    "line": ["head", "tail"],
+    "cells": 24,
+    "reachM": 0.006,
+    "minLoadN": 0.5,
+    "toughnessJPerM": 1
+  }
+}

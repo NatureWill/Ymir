@@ -1,0 +1,6 @@
+{
+  "massKg": 0.1,
+  "friction": [0.7, 0.004, 0.0001],
+  "color": "#c4382b",
+  "geoms": [{ "type": "box", "halfSizeM": [0.025, 0.025, 0.025] }]
+}

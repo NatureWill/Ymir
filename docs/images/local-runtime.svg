@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1228" height="846" viewBox="-228 0 1228 846" role="img" aria-labelledby="title description">
+  <title id="title">Ymir interactive profile runtime</title>
+  <desc id="description">Bun and the browser Worker run the same Episode core, deterministic ir/motion runtime, 4-pass ymir-ir@1 compiler, posture refraction model and 600 Hz RT kernel through TeleopController and TeleopRuntime. The CLI Pi extension and sim teleop CLI share TeleopSession and TeleopRuntime in Bun, rendering Head and eye-in-hand Wrist keyframes through headless Three.js. AgentPanel (with live Agent Vision preview and MCP bridge) and the Live/Stage remote run on the Chromium main thread. They receive calibrated WebGL Head and Wrist exposures from Three.js (sharing the same sensor look as Orbit) and send JS or ymir-ir@1 programs to the Worker through the workbench. Both agents exchange Head and Wrist images with a vision-language model through 4 System-0 tools (observe, compile, exec, control). The separate Natura1Run coordinator runs in Bun or the page and reaches the Natura-1 model over WSS, through a Bun relay for the page. Playwright drives Chromium for captures and headless Three.js camera frames.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 8 4 0 8 1.5 4Z" fill="#454545"/>
+    </marker>
+    <marker id="arrow-natura-1" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 8 4 0 8 1.5 4Z" fill="#2456c9"/>
+    </marker>
+    <marker id="arrow-light" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 8 4 0 8 1.5 4Z" fill="#bdbdbd"/>
+    </marker>
+    <marker id="arrow-agent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 8 4 0 8 1.5 4Z" fill="#08685c"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: Geist, "Helvetica Neue", Arial, sans-serif; fill: #222; }
+    .process { fill: #f7f7f7; stroke: #aaa; }
+    .card { fill: white; stroke: #a2a2a2; }
+    .core { fill: #252525; }
+    .chip { fill: #3b3b3b; stroke: #6a6a6a; }
+    .agent { fill: #08685c; }
+    .model { fill: white; stroke: #08685c; stroke-width: 1.5; }
+    .wire-agent { fill: none; stroke: #08685c; stroke-width: 1.5; marker-start: url(#arrow-agent); marker-end: url(#arrow-agent); }
+    .natura-1 { fill: #2456c9; }
+    .remote { fill: white; stroke: #2456c9; stroke-width: 1.5; }
+    .title { font-size: 20px; font-weight: 650; }
+    .entry { font-size: 18px; font-weight: 650; }
+    .name { font-size: 17px; font-weight: 650; }
+    .body { font-size: 14px; }
+    .port { font-size: 13.5px; fill: #454545; }
+    .kind { font-size: 11.5px; font-weight: 650; letter-spacing: 0.8px; fill: #5a5a5a; }
+    .path { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; fill: #454545; }
+    .on-dark { fill: white; }
+    .dim { fill: #d2d2d2; }
+    .blue { fill: #2456c9; }
+    .chip-name { font-size: 13.5px; font-weight: 600; fill: white; }
+    .chip-note { font-size: 12px; fill: #d2d2d2; }
+    .wire { fill: none; stroke: #454545; stroke-width: 1.5; marker-end: url(#arrow); }
+    .both { marker-start: url(#arrow); }
+    .wire-natura-1 { fill: none; stroke: #2456c9; stroke-width: 1.5; marker-start: url(#arrow-natura-1); marker-end: url(#arrow-natura-1); }
+    .wire-light { fill: none; stroke: #bdbdbd; stroke-width: 1.5; marker-end: url(#arrow-light); }
+    .thread { stroke: #b5b5b5; stroke-dasharray: 5 5; }
+  </style>
+
+  <rect x="-228" width="1228" height="846" fill="white"/>
+
+  <text x="-212" y="40" class="title">Interactive profile</text>
+  <text x="-212" y="62" class="port">Workbench &amp; CLI share TeleopRuntime, ymir-ir@1 and the 600 Hz RT kernel.</text>
+
+  <g id="natura-1-model">
+    <rect x="488" y="16" width="480" height="56" rx="5" class="remote"/>
+    <text x="504" y="50" class="name blue">Natura-1 model</text>
+    <text x="952" y="50" text-anchor="end" class="port">Remote · Natura-1 over WSS</text>
+  </g>
+
+  <g id="bun">
+    <rect x="-212" y="112" width="1196" height="176" rx="8" class="process"/>
+    <text x="-196" y="141" class="entry">Bun process</text>
+    <text x="-76" y="141" class="path">src/host · src/agent · src/ir</text>
+    <text x="166" y="141" class="port">CLI, local sessions, MCP endpoint and workbench server</text>
+
+    <rect x="-196" y="160" width="200" height="112" rx="5" class="agent"/>
+    <text x="-183" y="182" class="kind on-dark">CLI AGENT · TELEOP</text>
+    <text x="-183" y="208" class="name on-dark">Pi · TeleopSession</text>
+    <text x="-183" y="234" class="body on-dark">TeleopRuntime · 4 tools</text>
+    <text x="-183" y="255" class="body on-dark">Three.js Head &amp; Wrist</text>
+    <path d="M5 216H30" class="wire-agent"/>
+
+    <rect x="32" y="160" width="170" height="112" rx="5" class="core"/>
+    <text x="45" y="182" class="kind dim">IN PROCESS</text>
+    <text x="45" y="208" class="name on-dark">Episode core</text>
+    <text x="45" y="234" class="body dim">Run · Replay · Teleop</text>
+    <text x="45" y="255" class="body dim">ir/motion · 600 Hz RT</text>
+
+    <rect x="218" y="160" width="170" height="112" rx="5" class="card"/>
+    <text x="231" y="182" class="kind">CAPTURE · HEADLESS</text>
+    <text x="231" y="208" class="name">browser.ts</text>
+    <text x="231" y="234" class="body">Playwright drives</text>
+    <text x="231" y="255" class="body">headless Chromium</text>
+
+    <path d="M487 216H390" class="wire"/>
+    <text x="438" y="207" text-anchor="middle" class="port">EpisodeHost</text>
+
+    <rect x="488" y="160" width="170" height="112" rx="5" class="natura-1"/>
+    <text x="501" y="182" class="kind dim" style="font-size:10.5px">RUN --POLICY NATURA1</text>
+    <text x="501" y="208" class="name on-dark">Natura1Run</text>
+    <text x="501" y="234" class="body dim">src/policy/natura-1</text>
+    <text x="501" y="255" class="body dim">Sync · Async · Pi VLM</text>
+
+    <rect x="674" y="160" width="294" height="112" rx="5" class="card"/>
+    <text x="687" y="182" class="kind">SERVE · DEV</text>
+    <text x="687" y="208" class="name">serve.ts · gateway.ts</text>
+    <text x="687" y="234" class="body">Serves page, /mcp and VLM relay</text>
+    <text x="687" y="255" class="body">Relays the page’s Natura-1 socket</text>
+  </g>
+
+  <g id="chromium">
+    <rect x="-212" y="364" width="1196" height="370" rx="8" class="process"/>
+    <text x="-158" y="393" class="entry">Chromium page</text>
+    <text x="-7" y="393" class="path">src/web</text>
+    <text x="310" y="393" class="port">Orbit · WebGL/WebGPU · Head &amp; Wrist · unified sensor look</text>
+
+    <text x="-158" y="419" class="kind">MAIN THREAD</text>
+    <rect x="-196" y="428" width="200" height="94" rx="5" class="agent"/>
+    <text x="-183" y="458" class="name on-dark">AgentPanel · MCP</text>
+    <text x="-183" y="484" class="body on-dark">Pi TUI · Vision pane</text>
+    <text x="-183" y="505" class="body on-dark">Live/Stage · Ghostty</text>
+    <path d="M31 475H6" class="wire"/>
+    <path d="M-42 427V411H254V427" class="wire-agent"/>
+    <text x="150" y="404" text-anchor="middle" class="port">JS / ymir-ir@1 · state</text>
+
+    <rect x="32" y="428" width="170" height="94" rx="5" class="card"/>
+    <text x="45" y="458" class="name">view.ts</text>
+    <text x="45" y="484" class="body">Three.js Orbit view</text>
+    <text x="45" y="505" class="body">Head &amp; Wrist cameras</text>
+
+    <rect x="218" y="428" width="170" height="94" rx="5" class="card"/>
+    <text x="231" y="458" class="name">app.ts</text>
+    <text x="231" y="484" class="body">Workbench UI</text>
+    <text x="231" y="505" class="body">TeleopRuntime · API</text>
+
+    <path d="M735 475H390" class="wire"/>
+    <text x="562" y="466" text-anchor="middle" class="port">EpisodeHost · advance · append · expose</text>
+
+    <rect x="736" y="428" width="170" height="94" rx="5" class="natura-1"/>
+    <text x="749" y="458" class="name on-dark">Natura1Run</text>
+    <text x="749" y="484" class="body dim">src/policy/natura-1</text>
+    <text x="749" y="505" class="body dim">Workbench, in-page</text>
+
+    <path d="M303 523V605" class="wire both"/>
+    <text x="315" y="549" class="port">Requests · load · step · play · teleop · append · record</text>
+    <path d="M-196 563H296M310 563H968" class="thread"/>
+    <text x="315" y="585" class="port">Frame · tick, poses, contacts, teleop state and verdict</text>
+
+    <text x="-196" y="596" class="kind">WORKER</text>
+    <rect x="-196" y="606" width="200" height="112" rx="5" class="card"/>
+    <text x="-183" y="636" class="name agent" style="font-size:14px">IR Compiler · RT Kernel</text>
+    <text x="-183" y="662" class="body" style="font-size:13px">4-pass verify · JS → IR</text>
+    <text x="-183" y="683" class="body" style="font-size:13px">Posture refraction · 600 Hz</text>
+    <text x="-183" y="704" class="port" style="font-size:12px">src/ir · manipulation</text>
+    <path d="M-95 605V581H239V605" class="wire both"/>
+
+    <rect x="32" y="606" width="170" height="112" rx="5" class="card"/>
+    <text x="45" y="640" class="name">geometry.ts</text>
+    <text x="45" y="668" class="body">MuJoCo buffers to</text>
+    <text x="45" y="689" class="body">drawables and poses</text>
+
+    <rect x="218" y="606" width="170" height="112" rx="5" class="card"/>
+    <text x="231" y="640" class="name">worker.ts</text>
+    <text x="231" y="668" class="body">Evaluate · Replay</text>
+    <text x="231" y="689" class="body">Teleop · Agent</text>
+
+    <path d="M389 662H486" class="wire"/>
+    <text x="438" y="653" text-anchor="middle" class="port">advance</text>
+
+    <rect x="488" y="606" width="480" height="112" rx="5" class="core"/>
+    <text x="502" y="636" class="name on-dark">Episode core</text>
+    <text x="630" y="636" class="port dim">src/sim · src/ir · src/robot · src/physics</text>
+    <rect x="502" y="650" width="100" height="54" rx="4" class="chip"/>
+    <text x="552" y="673" text-anchor="middle" class="chip-name">ActionSource</text>
+    <text x="552" y="692" text-anchor="middle" class="chip-note">joint targets</text>
+    <path d="M603 677H618" class="wire-light"/>
+    <rect x="620" y="650" width="100" height="54" rx="4" class="chip"/>
+    <text x="670" y="673" text-anchor="middle" class="chip-name">Physics</text>
+    <text x="670" y="692" text-anchor="middle" class="chip-note">MuJoCo WASM</text>
+    <path d="M721 677H736" class="wire-light"/>
+    <rect x="738" y="650" width="100" height="54" rx="4" class="chip"/>
+    <text x="788" y="673" text-anchor="middle" class="chip-name">Scorer</text>
+    <text x="788" y="692" text-anchor="middle" class="chip-note">task rules</text>
+    <path d="M839 677H854" class="wire-light"/>
+    <rect x="856" y="650" width="100" height="54" rx="4" class="chip"/>
+    <text x="906" y="673" text-anchor="middle" class="chip-name">Recording</text>
+    <text x="906" y="692" text-anchor="middle" class="chip-note">ymir-episode</text>
+  </g>
+
+  <g id="process-boundaries">
+    <rect x="-196" y="302" width="400" height="48" rx="5" class="model"/>
+    <text x="-183" y="331" class="name agent">Vision-language model</text>
+    <text x="190" y="331" text-anchor="end" class="port">Head/Wrist RGB · 4 tools</text>
+    <path d="M-98 273V301" class="wire-agent"/>
+    <path d="M-182 351V427" class="wire-agent"/>
+    <path d="M573 159V74" class="wire-natura-1"/>
+    <text x="585" y="98" class="port">direct WSS + Bearer</text>
+    <path d="M821 159V74" class="wire-natura-1"/>
+    <text x="833" y="98" class="port">relayed WSS + Bearer</text>
+    <path d="M303 273V427" class="wire"/>
+    <text x="315" y="320" class="port">Playwright · page.evaluate</text>
+    <text x="315" y="340" class="port">window.ymir · load · step · capture · host</text>
+    <path d="M821 427V273" class="wire-natura-1"/>
+    <text x="833" y="320" class="port">WebSocket on loopback</text>
+    <text x="833" y="340" class="port">/models/…/policy</text>
+  </g>
+
+  <rect x="-212" y="751" width="14" height="14" rx="3" class="core"/>
+  <text x="-188" y="763" class="body">Bun and the Worker share the same Episode code. Each workspace keeps its own simulation state.</text>
+  <rect x="-212" y="779" width="14" height="14" rx="3" class="agent"/>
+  <text x="-188" y="791" class="body">Agents and MCP clients share TeleopRuntime, the 4-pass ymir-ir@1 compiler, JS frontend and 600 Hz RT kernel.</text>
+  <rect x="-212" y="807" width="14" height="14" rx="3" class="natura-1"/>
+  <text x="-188" y="819" class="body">Natura1Run uses the same protocol in the CLI and the browser. Bun holds the Natura-1 credential and relays the workbench connection.</text>
+</svg>

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "drop-block",
+  "robot": "rokae-wuji",
+  "scene": {
+    "extends": "workstation",
+    "objects": [{"name": "blue_block", "positionM": [0.54, 0.04, 0.745]}]
+  },
+  "prompt": "The blue block starts in the air above the table. Keep both hands clear of its path as it falls. Let it land and come to rest on the tabletop.",
+  "success": {
+    "type": "settle@1"
+  },
+  "episodes": {
+    "seeds": [42]
+  },
+  "horizonTicks": 600
+}

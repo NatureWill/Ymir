@@ -1,0 +1,6 @@
+Vendor Visualization Assets
+
+The ROKAE AR5-5-08 visualization xacro, URDF, and STL mesh resources in the
+bundled hardware archive originate from ROKAE (`rokae_description` v0.0.4)
+and retain their original vendor provenance and terms for visualization and
+simulation use. See UPSTREAM.md for details.

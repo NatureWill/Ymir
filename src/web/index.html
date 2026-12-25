@@ -1,0 +1,1046 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Ymir</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <symbol id="i-step" viewBox="0 0 24 24"><path d="m5 5 10 7-10 7zM19 5v14" /></symbol>
+        <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 5v6h6M3.7 10a8.2 8.2 0 1 1 1.9 7.4" /></symbol>
+        <symbol id="i-open" viewBox="0 0 24 24">
+          <path d="M3 17V6a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 18l3-7h16l-3 8H4z" />
+        </symbol>
+        <symbol id="i-inspect" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M14 4v16" />
+        </symbol>
+        <symbol id="i-ghost" viewBox="0 0 24 24">
+          <path d="M4 19V9.5a4 4 0 0 1 8 0V19z" />
+          <path stroke-dasharray="2.2 2.6" d="M14.5 6.2a4 4 0 0 1 5.5 3.7V19h-4.5" />
+        </symbol>
+        <symbol id="i-housing" viewBox="0 0 24 24">
+          <rect x="8.5" y="3" width="7" height="5" rx="2" />
+          <path d="M6.5 20.5 7.5 11h9l1 9.5z" />
+        </symbol>
+        <symbol id="i-sound" viewBox="0 0 24 24">
+          <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+          <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+        </symbol>
+        <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /></symbol>
+        <symbol id="i-camera" viewBox="0 0 24 24">
+          <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+          <circle cx="12" cy="13" r="3.5" />
+        </symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4 20 4.5-1 12-12a1.5 1.5 0 0 0 0-2l-1.5-1.5a1.5 1.5 0 0 0-2 0l-12 12zM14.5 6.5l3 3" /></symbol>
+        <symbol id="i-sidebar" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M10 4v16" />
+        </symbol>
+        <symbol id="i-dock-right" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M14 4v16" />
+        </symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l12-7.5z" /></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></symbol>
+        <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="m14.5 6.5-5.5 5.5 5.5 5.5" /></symbol>
+        <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="m9.5 6.5 5.5 5.5-5.5 5.5" /></symbol>
+        <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6.5 9.5 5.5 5.5 5.5-5.5" /></symbol>
+        <symbol id="i-settings" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3.2" />
+          <path d="M12 2.8v2.4M12 18.8v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7" />
+        </symbol>
+      </defs>
+    </svg>
+    <div id="app">
+      <div class="workspace">
+        <div class="workspace-body">
+        <main>
+          <aside id="sidebar" class="sidebar" data-aria="taskPanel">
+            <div class="sidebar-head">
+              <div class="identity">
+                <strong>Ymir</strong><span class="slash" aria-hidden="true">/</span>
+                <h1>Rokae × Wuji</h1>
+              </div>
+              <button id="sidebar-close" class="icon" aria-controls="sidebar" data-tip="collapseSidebar">
+                <svg><use href="#i-sidebar" /></svg>
+              </button>
+            </div>
+            <div class="sidebar-body">
+              <div id="task-pane">
+                <section class="group">
+                  <div class="task-head">
+                    <div class="task-head-label">
+                      <h2 data-i="task"></h2>
+                      <span id="task-count" class="task-count"></span>
+                    </div>
+                    <div class="task-head-actions">
+                      <button id="scene-builder-open" type="button" class="sb-entry-btn" data-tip="sbOpenTip">
+                        <span aria-hidden="true">+</span><span data-i="sbEntry"></span>
+                      </button>
+                      <button id="task-prev" type="button" class="icon task-nav" data-tip="prevTask">
+                        <svg aria-hidden="true"><use href="#i-chev-left" /></svg>
+                      </button>
+                      <button id="task-next" type="button" class="icon task-nav" data-tip="nextTask">
+                        <svg aria-hidden="true"><use href="#i-chev-right" /></svg>
+                      </button>
+                      <button id="task-browse" type="button" class="icon task-nav" aria-haspopup="dialog" aria-controls="task-picker" aria-expanded="false" data-tip="browseTasks">
+                        <svg aria-hidden="true"><use href="#i-search" /></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <button id="task-card" type="button" class="task-card" aria-haspopup="dialog" aria-controls="task-picker" aria-expanded="false" hidden>
+                    <span class="task-card-top">
+                      <span id="task-card-title" class="task-card-title"></span>
+                      <span class="task-card-hint">
+                        <kbd class="task-kbd">⌘K</kbd>
+                        <svg aria-hidden="true"><use href="#i-chev-down" /></svg>
+                      </span>
+                    </span>
+                    <span id="task-card-goal" class="task-card-goal"></span>
+                  </button>
+                  <ul id="tasks" class="task-list"></ul>
+                  <button id="open-task" class="add-task">
+                    <svg><use href="#i-open" /></svg><span data-i="openTask"></span>
+                  </button>
+                  <div class="setting task-seed-row" id="seed-row">
+                    <span id="seed-label" data-i="seed"></span>
+                    <div id="seed" class="segmented" role="group" aria-labelledby="seed-label"></div>
+                  </div>
+                  <div class="prompt-field" id="prompt-field">
+                    <label for="task-prompt">
+                      <span data-i="taskPrompt"></span><svg aria-hidden="true"><use href="#i-pencil" /></svg>
+                    </label>
+                    <div class="prompt-head-actions">
+                      <button id="prompt-rewrite-btn" type="button" class="rw-btn" data-tip="rwButtonTip" data-i="rwButton"></button>
+                      <small id="prompt-scope" data-i="promptScope"></small>
+                    </div>
+                    <textarea id="task-prompt" rows="2" autocomplete="off" aria-describedby="prompt-scope" aria-errormessage="setup-hint"></textarea>
+                    <div id="prompt-rewrite-box" class="rw-box" hidden>
+                      <div class="rw-head">
+                        <img id="rw-thumb" class="rw-thumb" alt="" />
+                        <div class="rw-head-meta">
+                          <div class="rw-head-line">
+                            <span id="rw-dot" class="sb-log-dot" data-state="running" aria-hidden="true"></span>
+                            <span id="rw-model" class="sb-log-model"></span>
+                            <span id="rw-elapsed" class="sb-log-elapsed"></span>
+                          </div>
+                          <div class="rw-controls">
+                            <div id="rw-style" class="segmented rw-style" role="group" data-aria="rwStyle">
+                              <button type="button" data-rw-style="concise" aria-pressed="true" data-i="rwConcise"></button>
+                              <button type="button" data-rw-style="dense" aria-pressed="false" data-i="rwDense"></button>
+                            </div>
+                            <button id="rw-undo" type="button" class="rw-link-btn" data-i="rwUndo" hidden></button>
+                            <button id="rw-close" type="button" class="sb-chip-x" data-tip="close">×</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div id="rw-steps" class="sb-log-steps"></div>
+                      <p id="rw-stream" class="sb-log-stream" hidden></p>
+                      <p id="rw-note" class="sb-status" role="status" hidden></p>
+                    </div>
+                  </div>
+                </section>
+              </div>
+              <div id="scene-builder-pane" class="sb-pane" hidden>
+                <div class="sb-head">
+                  <button id="sb-back" type="button" class="sb-back-btn">
+                    <svg aria-hidden="true"><use href="#i-chev-left" /></svg><span data-i="sbBack"></span>
+                  </button>
+                  <div class="sb-head-actions">
+                    <button id="sb-clear" type="button" class="sb-mini-btn" data-i="sbClear"></button>
+                    <button id="sb-export" type="button" class="sb-mini-btn" data-i="sbExport"></button>
+                    <button id="sb-save" type="button" class="primary sb-save-btn" data-i="sbSave"></button>
+                  </div>
+                </div>
+                <div class="sb-ai">
+                  <div class="sb-ai-row">
+                    <input id="sb-ai-prompt" type="text" autocomplete="off" />
+                    <button id="sb-ai-go" type="button" class="primary sb-ai-btn" data-i="sbAiGenerate"></button>
+                  </div>
+                  <div id="sb-picked-bar" class="sb-picked-bar" hidden>
+                    <div id="sb-picked-chips" class="sb-chip-wrap"></div>
+                    <div class="sb-picked-actions">
+                      <button id="sb-ai-compose" type="button" class="primary sb-mini-primary" data-i="sbAiCompose"></button>
+                      <button id="sb-place-picked" type="button" class="outline sb-mini-outline" data-i="sbPlacePicked"></button>
+                    </div>
+                  </div>
+                  <div id="sb-agent-log" class="sb-agent-log" hidden>
+                    <div class="sb-log-head">
+                      <span class="sb-log-title">
+                        <span id="sb-log-dot" class="sb-log-dot" data-state="running" aria-hidden="true"></span>
+                        <span id="sb-log-model" class="sb-log-model"></span>
+                        <span id="sb-log-elapsed" class="sb-log-elapsed"></span>
+                      </span>
+                      <button id="sb-log-close" type="button" class="sb-chip-x" data-tip="close">×</button>
+                    </div>
+                    <div id="sb-log-steps" class="sb-log-steps"></div>
+                    <p id="sb-log-stream" class="sb-log-stream" hidden></p>
+                  </div>
+                  <p id="sb-status" class="sb-status" role="status" hidden></p>
+                </div>
+                <div class="sb-catalog">
+                  <div class="sb-search-row">
+                    <svg class="tpk-search-icon" aria-hidden="true"><use href="#i-search" /></svg>
+                    <input id="sb-search" type="search" autocomplete="off" spellcheck="false" />
+                  </div>
+                  <div id="sb-filters" class="sb-filters" role="group"></div>
+                  <div id="sb-catalog-scroll" class="sb-catalog-scroll">
+                    <div id="sb-grid" class="sb-grid"></div>
+                    <p id="sb-empty-catalog" class="sb-empty" data-i="sbNoObjects" hidden></p>
+                  </div>
+                </div>
+                <div class="sb-meta">
+                  <label class="sb-meta-id-row">
+                    <span data-i="sbTaskName"></span>
+                    <input id="sb-task-id" type="text" autocomplete="off" spellcheck="false" />
+                  </label>
+                  <div class="sb-meta-prompt-row">
+                    <div class="sb-meta-prompt-head">
+                      <label for="sb-task-prompt" data-i="taskPrompt"></label>
+                      <button id="sb-rewrite-btn" type="button" class="rw-btn" data-tip="rwButtonTip" data-i="rwButton"></button>
+                    </div>
+                    <textarea id="sb-task-prompt" rows="2" autocomplete="off"></textarea>
+                  </div>
+                </div>
+                <div class="sb-tray">
+                  <div class="sb-tray-head">
+                    <span data-i="sbOnTable"></span>
+                    <span id="sb-placed-count" class="task-count">0</span>
+                  </div>
+                  <div id="sb-placed-list" class="sb-placed-list"></div>
+                </div>
+              </div>
+            </div>
+            <div class="sidebar-foot">
+              <span id="engine" class="muted"></span>
+              <div class="sidebar-foot-actions">
+                <button
+                  id="settings-open"
+                  type="button"
+                  class="icon"
+                  aria-haspopup="dialog"
+                  aria-controls="settings-modal"
+                  aria-expanded="false"
+                  data-tip="settings"
+                >
+                  <svg aria-hidden="true"><use href="#i-settings" /></svg>
+                </button>
+                <button id="language" type="button"></button>
+              </div>
+            </div>
+          </aside>
+          <section id="stage" class="stage">
+            <canvas id="canvas" data-aria="viewport"></canvas>
+            <div id="remote-preview" hidden><span data-i="remotePreview"></span><span id="remote-clipped" data-i="remoteLimited" hidden></span></div>
+            <div id="teleop-camera-bar" class="segmented" hidden role="group" data-aria="teleopCamera">
+              <button type="button" class="tp-pill" data-cam="iso" aria-pressed="true" data-i="camIso"></button>
+              <button type="button" class="tp-pill" data-cam="top" aria-pressed="false" data-i="camTop"></button>
+              <button type="button" class="tp-pill" data-cam="front" aria-pressed="false" data-i="camFront"></button>
+              <button type="button" class="tp-pill" data-cam="side" aria-pressed="false" data-i="camSide"></button>
+              <button type="button" class="tp-pill" data-cam="head" aria-pressed="false" data-i="camHead"></button>
+            </div>
+            <div id="sb-stage-bar" class="sb-stage-bar" hidden>
+              <span id="sb-stage-hint" class="sb-stage-hint" data-i="sbStageHint"></span>
+              <div id="sb-stage-actions" class="sb-stage-actions" hidden>
+                <strong id="sb-sel-name" class="sb-sel-name"></strong>
+                <button id="sb-rot-ccw" type="button" class="sb-stage-btn" data-tip="sbRotateCcw">↺ 45°</button>
+                <button id="sb-rot-cw" type="button" class="sb-stage-btn" data-tip="sbRotateCw">↻ 45°</button>
+                <div id="sb-into-wrap" class="sb-into-wrap" hidden></div>
+                <button id="sb-delete" type="button" class="sb-stage-btn danger" data-i="sbRemove"></button>
+                <span class="sb-stage-keys" data-i="sbKeysHint"></span>
+              </div>
+            </div>
+            <div id="teleop-tag-left" class="teleop-tag left" hidden>L</div>
+            <div id="teleop-tag-right" class="teleop-tag right" hidden>R</div>
+            <svg id="head-hud" class="head-hud" viewBox="0 0 1000 572" preserveAspectRatio="none" aria-hidden="true" hidden>
+              <line x1="250" y1="0" x2="250" y2="572" /><line x1="500" y1="0" x2="500" y2="572" /><line x1="750" y1="0" x2="750" y2="572" />
+              <line x1="0" y1="143" x2="1000" y2="143" /><line x1="0" y1="286" x2="1000" y2="286" /><line x1="0" y1="429" x2="1000" y2="429" />
+              <circle cx="500" cy="286" r="10" />
+              <text x="256" y="20">250</text><text x="506" y="20">500</text><text x="756" y="20">750</text>
+              <text x="8" y="137">250</text><text x="8" y="280">500</text><text x="8" y="423">750</text>
+            </svg>
+            <div id="joint-chip" class="joint-chip" hidden>
+              <span class="joint-dot" aria-hidden="true"></span>
+              <div class="joint-card">
+                <p><strong id="chip-name"></strong><span>rad</span></p>
+                <div class="gauge" aria-hidden="true">
+                  <i id="chip-gap"></i><i id="chip-measured"></i><i id="chip-command"></i>
+                </div>
+                <dl>
+                  <div>
+                    <dt data-i="measuredShort"></dt>
+                    <dd id="chip-measured-value"></dd>
+                  </div>
+                  <div class="commanded">
+                    <dt data-i="commandShort"></dt>
+                    <dd id="chip-command-value"></dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+            <div id="loading">
+              <div class="loading-box">
+                <span data-i="loading"></span>
+                <progress id="loading-bar" max="1" hidden></progress>
+                <span id="loading-detail" aria-live="polite"></span>
+              </div>
+            </div>
+          </section>
+          <div id="task-picker-backdrop" class="task-picker-backdrop" hidden></div>
+          <section id="task-picker" class="task-picker" role="dialog" aria-modal="false" data-aria="browseTasks" hidden>
+            <div class="tpk-search-row">
+              <svg class="tpk-search-icon" aria-hidden="true"><use href="#i-search" /></svg>
+              <input id="task-search" type="search" autocomplete="off" spellcheck="false" />
+              <button id="task-picker-close" type="button" class="icon" data-tip="close">
+                <svg aria-hidden="true"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <div id="task-filters" class="tpk-filters" role="group"></div>
+            <ul id="task-picker-list" class="tpk-list" role="listbox"></ul>
+            <p id="task-picker-empty" class="tpk-empty" data-i="noMatchingTasks" hidden></p>
+            <div class="tpk-foot">
+              <button id="picker-open-task" type="button" class="outline tpk-import">
+                <svg aria-hidden="true"><use href="#i-open" /></svg><span data-i="openTask"></span>
+              </button>
+              <span id="task-picker-meta" class="tpk-meta"></span>
+            </div>
+          </section>
+          <div id="settings-backdrop" class="settings-backdrop" hidden></div>
+          <section id="settings-modal" class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" hidden>
+            <div class="settings-head">
+              <div>
+                <h2 id="settings-modal-title" data-i="settings"></h2>
+                <p class="settings-scope muted" data-i="settingsStorageScope"></p>
+              </div>
+              <button id="settings-close" type="button" class="icon" data-tip="closeSettings">
+                <svg aria-hidden="true"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <form id="vlm-form" class="settings-body" novalidate>
+              <section class="settings-section">
+                <h3 data-i="vlmConnectionTitle"></h3>
+                <div class="vlm-host-row">
+                  <code id="settings-vlm-origin" class="settings-origin"></code>
+                  <button id="vlm-fetch-models" type="button" class="outline">
+                    <svg aria-hidden="true"><use href="#i-reset" /></svg><span data-i="vlmFetchModels"></span>
+                  </button>
+                </div>
+                <p id="vlm-unconfigured-hint" class="vlm-status" data-tone="neutral" data-i="vlmHostHint" hidden></p>
+                <p id="vlm-form-status" class="vlm-status" role="status" hidden></p>
+              </section>
+              <section class="settings-section">
+                <h3 data-i="vlmModelsTitle"></h3>
+                <div class="vlm-roles-list">
+                  <div class="vlm-role-row">
+                    <label for="vlm-model" data-i="vlmDefaultModel"></label>
+                    <div id="vlm-model-slot" class="vlm-picker-slot"></div>
+                  </div>
+                  <div class="vlm-role-row">
+                    <label for="vlm-role-agent" data-i="vlmRoleAgent"></label>
+                    <div id="vlm-role-agent-slot" class="vlm-picker-slot"></div>
+                  </div>
+                  <div class="vlm-role-row">
+                    <label for="vlm-role-scene" data-i="vlmRoleScene"></label>
+                    <div id="vlm-role-scene-slot" class="vlm-picker-slot"></div>
+                  </div>
+                  <div class="vlm-role-row">
+                    <label for="vlm-role-rewrite" data-i="vlmRoleRewrite"></label>
+                    <div id="vlm-role-rewrite-slot" class="vlm-picker-slot"></div>
+                  </div>
+                </div>
+              </section>
+              <div class="vlm-form-actions">
+                <button id="vlm-reset" type="button" class="outline" data-i="vlmResetToCli" hidden></button>
+                <span class="vlm-spacer"></span>
+                <button id="vlm-save" type="submit" class="primary" data-i="vlmSave"></button>
+              </div>
+            </form>
+            <div class="settings-foot">
+              <span class="muted" data-i="settingsNatura1Gateway"></span>
+              <code id="settings-natura-1-origin" class="settings-origin"></code>
+            </div>
+          </section>
+          <section id="replay-empty" hidden>
+            <svg aria-hidden="true"><use href="#i-open" /></svg>
+            <h2 data-i="openRecording"></h2>
+            <p data-i="dropRecording"></p>
+            <button id="choose-record" class="primary" data-i="chooseFile"></button>
+          </section>
+          <button id="sidebar-open" class="chip" aria-controls="sidebar" data-tip="expandSidebar" hidden>
+            <svg><use href="#i-sidebar" /></svg><span id="summary"></span>
+          </button>
+          <div class="top-right-tools">
+            <div id="view-tools" class="chip view-tools">
+              <button id="orbit" aria-pressed="true" data-i="orbit"></button
+              ><button id="head" aria-pressed="false" data-i="head"></button
+              ><span id="render-choice">
+                <select id="viewport-renderer" data-aria="viewportRenderer">
+                  <option value="webgl" data-i="webgl"></option>
+                  <option value="webgpu" data-i="webgpu"></option>
+                </select>
+                <span id="render-status" role="status"></span>
+                <span id="render-fps" aria-hidden="true">-- FPS</span>
+              </span><button id="fit" class="icon" data-tip="fit">
+                <svg><use href="#i-fit" /></svg></button
+              ><button id="capture" class="icon" data-tip="capture">
+                <svg><use href="#i-camera" /></svg></button
+              ><span class="divider" aria-hidden="true"></span
+              ><button id="ghost" class="icon" aria-pressed="false" data-tip="ghost">
+                <svg><use href="#i-ghost" /></svg></button
+              ><button id="housing" class="icon" aria-pressed="false" data-tip="housing">
+                <svg><use href="#i-housing" /></svg></button
+              ><button id="sound" class="icon" aria-pressed="true" data-tip="sound" hidden>
+                <svg><use href="#i-sound" /></svg></button
+              ><span class="divider" aria-hidden="true"></span
+              ><button
+                id="inspect"
+                class="tool"
+                aria-controls="inspector"
+                aria-expanded="false"
+                data-tip="inspector"
+              >
+                <svg><use href="#i-inspect" /></svg><span data-i="inspector"></span>
+              </button>
+            </div>
+            <button id="control-chip" type="button" class="chip" aria-pressed="false" hidden></button>
+            <button id="control-open" type="button" class="chip control-open" aria-controls="control-dock" data-tip="expandControl" hidden>
+              <span id="control-open-dot" class="control-open-dot" data-state="idle" aria-hidden="true" hidden></span>
+              <span id="control-open-label"></span>
+              <svg aria-hidden="true"><use href="#i-dock-right" /></svg>
+            </button>
+          </div>
+          <div id="control-banner" class="control-banner" hidden>
+            <span id="control-banner-text"></span>
+            <button id="control-take-over" type="button" class="primary" data-i="takeOver"></button>
+            <button id="control-hand-back" type="button" class="outline" data-i="handBack"></button>
+          </div>
+          <div id="message" role="status" hidden></div>
+          <section id="result" class="result" aria-live="polite" hidden>
+            <h2>
+              <svg aria-hidden="true"><use id="result-icon" href="#i-check" /></svg><span id="result-title"></span>
+            </h2>
+            <p id="verdict"></p>
+            <p id="result-metric" class="muted"></p>
+            <button id="export" class="outline" data-i="export"></button>
+          </section>
+          <aside id="inspector" hidden>
+            <div class="panel-heading">
+              <h2 data-i="inspector"></h2>
+              <button id="close-panel" class="icon" data-tip="close">
+                <svg><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <section>
+              <p id="render-metrics"></p>
+              <h3 data-i="episode"></h3>
+              <dl>
+                <div id="phase-row" hidden>
+                  <dt data-i="phase"></dt>
+                  <dd id="phase"></dd>
+                </div>
+                <div>
+                  <dt id="object-label"></dt>
+                  <dd id="object-position">—</dd>
+                </div>
+                <div>
+                  <dt data-i="travel"></dt>
+                  <dd id="travel">—</dd>
+                </div>
+                <div>
+                  <dt data-i="contact"></dt>
+                  <dd id="contact">—</dd>
+                </div>
+              </dl>
+            </section>
+            <section>
+              <h3 data-i="joints"></h3>
+              <label class="sr-only" for="joint" data-i="joint"></label
+              ><select id="joint"></select>
+              <dl>
+                <div>
+                  <dt data-i="measured"></dt>
+                  <dd id="joint-value">—</dd>
+                </div>
+                <div>
+                  <dt data-i="issued"></dt>
+                  <dd id="issued-value">—</dd>
+                </div>
+                <div>
+                  <dt data-i="commandAngle"></dt>
+                  <dd id="command-value">—</dd>
+                </div>
+              </dl>
+              <label class="debug-toggle" id="debug-row"
+                ><input id="script-debug" type="checkbox" /><span data-i="scriptDebug"></span
+              ></label>
+              <div id="script-editor" hidden>
+                <label for="target" data-i="target"></label>
+                <div class="target-row">
+                  <input id="target" type="number" step="any" required /><button
+                    id="apply"
+                    class="outline"
+                    data-i="apply"
+                  ></button>
+                </div>
+              </div>
+            </section>
+          </aside>
+          <aside id="control-dock" class="control-dock" data-mode="evaluation" data-aria="controlDock">
+          <div class="control-head">
+            <nav class="workspace-modes" data-aria="workspace">
+              <button id="eval-mode" aria-pressed="true" data-i="evaluation"></button>
+              <button id="teleop-mode" aria-pressed="false" data-i="teleopMode"></button>
+              <button id="agent-mode" aria-pressed="false" data-i="agentMode"></button>
+              <button id="replay-mode" aria-pressed="false" data-i="replayMode"></button>
+            </nav>
+            <button id="control-close" type="button" class="icon" aria-controls="control-dock" data-tip="collapseControl">
+              <svg aria-hidden="true"><use href="#i-dock-right" /></svg>
+            </button>
+          </div>
+          <div class="control-body">
+            <div id="eval-tools" class="control-pane">
+              <section class="group">
+                <h2 data-i="runSettings"></h2>
+                <div class="setting" id="policy-row">
+                  <span id="policy-label" data-i="policy"></span>
+                  <div id="policy" class="segmented" role="group" aria-labelledby="policy-label">
+                    <button type="button" data-value="teacher" data-i="teacher"></button>
+                    <button type="button" data-value="natura-1" data-i="natura-1"></button>
+                  </div>
+                  <button id="script-mode" class="outline" data-i="leaveDebug" data-tip="exitDebug" hidden></button>
+                </div>
+                <div class="setting" id="limit-row">
+                  <label for="time-limit" data-i="timeLimit"></label>
+                  <div class="seconds-field">
+                    <input
+                      id="time-limit"
+                      type="number"
+                      step="any"
+                      required
+                      inputmode="decimal"
+                      aria-describedby="time-unit"
+                    /><span id="time-unit" data-tip="simulationSeconds">s</span>
+                  </div>
+                </div>
+                <div id="natura-1-settings" hidden>
+                  <label for="model" data-i="model"></label>
+                  <div class="model-row">
+                    <select id="model"></select>
+                    <button id="model-refresh" class="icon" data-tip="refreshModels">
+                      <svg><use href="#i-reset" /></svg>
+                    </button>
+                  </div>
+                  <div class="setting">
+                    <span id="natura-1-mode-label" data-i="inferenceMode"></span>
+                    <div id="natura-1-mode" class="segmented" role="group" aria-labelledby="natura-1-mode-label">
+                      <button type="button" data-natura1-mode="sync" aria-pressed="true" data-i="inferenceSync"></button>
+                      <button type="button" data-natura1-mode="async" aria-pressed="false" data-i="inferenceAsync"></button>
+                    </div>
+                  </div>
+                  <div class="setting ao-toggle-row">
+                    <label class="ao-toggle" for="natura-1-orchestrate" data-tip="aoTitleTip">
+                      <input id="natura-1-orchestrate" type="checkbox" />
+                      <span data-i="aoTitle"></span>
+                    </label>
+                    <span id="ao-phase-badge" class="ao-phase-badge" data-phase="idle" data-i="aoPhase_idle" hidden></span>
+                  </div>
+                  <div id="ao-panel" class="ao-panel" hidden>
+                    <div id="ao-meta" class="ao-meta"></div>
+                    <div id="ao-current" class="ao-current" hidden>
+                      <p id="ao-instruction" class="ao-instruction" hidden></p>
+                      <p id="ao-verdict" class="ao-verdict" hidden></p>
+                    </div>
+                    <div id="ao-timeline" class="ao-timeline" hidden></div>
+                  </div>
+                  <div class="setting">
+                    <span data-i="connection"></span>
+                    <output id="natura-1-status" aria-live="polite"></output>
+                  </div>
+                  <div class="setting latency-row">
+                    <span id="latency-label" data-i="inferenceLatency"></span>
+                    <svg id="latency-chart" viewBox="0 0 88 24" role="img" data-aria="latencyHistory" hidden>
+                      <title data-i="latencyHistory"></title>
+                      <line x1="3" y1="21" x2="85" y2="21" />
+                      <polyline fill="none" />
+                      <circle r="2" />
+                    </svg>
+                    <output id="natura-1-latency" aria-labelledby="latency-label" aria-live="off">—</output>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <div id="replay-tools" class="control-pane" hidden>
+              <section class="group">
+                <h2 data-i="recordingFile"></h2>
+                <strong id="record-name"></strong>
+                <p id="replay-meta" class="muted"></p>
+                <dl>
+                  <div id="record-task-row">
+                    <dt data-i="task"></dt>
+                    <dd id="record-task"></dd>
+                  </div>
+                  <div id="record-model-row" hidden>
+                    <dt data-i="model"></dt>
+                    <dd id="record-model"></dd>
+                  </div>
+                </dl>
+                <button id="open-record" class="outline" data-i="changeRecording"></button>
+              </section>
+            </div>
+            <section id="agent-panel" class="agent-panel" hidden data-aria="agentTerminalTitle">
+              <div class="agent-head">
+                <div class="agent-head-left">
+                  <div id="agent-tabs" class="segmented agent-tabs" role="tablist">
+                    <button id="agent-tab-term" type="button" role="tab" aria-selected="true" aria-pressed="true" data-agent-tab="terminal" data-i="agentTerminalTitle"></button>
+                    <button id="agent-tab-ctx" type="button" role="tab" aria-selected="false" aria-pressed="false" data-agent-tab="context" data-i="agentContextTitle"></button>
+                  </div>
+                  <span id="agent-state-pill" class="agent-pill" data-state="idle" data-i="agentIdle"></span>
+                </div>
+                <div class="agent-head-right">
+                  <button id="agent-run" type="button" class="primary agent-run-btn" data-i="agentRun"></button>
+                </div>
+              </div>
+              <div id="agent-settings" class="agent-config-strip" hidden>
+                <div class="agent-config-row">
+                  <label for="agent-model-input" data-i="agentModel"></label>
+                  <div id="agent-model-picker" class="agent-model-picker"></div>
+                </div>
+                <div class="agent-config-row">
+                  <span id="agent-policy-label" data-i="agentPolicy"></span>
+                  <div id="agent-policy" class="segmented" role="group" aria-labelledby="agent-policy-label">
+                    <button type="button" data-drift="continue" aria-pressed="false" data-i="agentPolicyContinue"></button>
+                    <button type="button" data-drift="abort" aria-pressed="true" data-i="agentPolicyAbort"></button>
+                  </div>
+                  <button id="agent-export" type="button" class="outline agent-export-btn" data-i="export"></button>
+                </div>
+              </div>
+              <section id="agent-external" class="agent-mcp" aria-labelledby="agent-external-label" hidden>
+                <div class="agent-config-row">
+                  <span id="agent-external-label" data-i="externalAgent"></span>
+                  <span id="agent-external-status" class="agent-mcp-status"></span>
+                </div>
+                <div class="agent-config-row">
+                  <code id="agent-mcp-url" class="agent-mcp-url"></code>
+                  <button id="agent-mcp-copy" class="agent-head-btn" data-i="copyMcpUrl"></button>
+                  <button id="agent-skill-copy" class="agent-head-btn" data-i="copySkill"></button>
+                </div>
+                <div class="agent-config-row">
+                  <code id="agent-skill-url" class="agent-mcp-url"></code>
+                  <button id="agent-skill-url-copy" class="agent-head-btn" data-i="copySkillUrl"></button>
+                </div>
+              </section>
+              <div id="agent-term-view" class="agent-view">
+                <div class="agent-subbar">
+                  <span id="agent-stats" class="agent-stats">0 turns · cache —</span>
+                  <div class="agent-subbar-actions">
+                    <button id="agent-vision-toggle" type="button" class="agent-head-btn" aria-pressed="true" data-tip="agentVisionTip" data-i="agentVision"></button>
+                    <button id="agent-clear" type="button" class="agent-head-btn" data-i="agentClear"></button>
+                  </div>
+                </div>
+                <section id="agent-vision" class="agent-vision">
+                  <div class="agent-vision-bar">
+                    <div class="agent-vision-info">
+                      <span id="agent-vision-badge" class="agent-vision-badge" data-source="preview" data-i="agentVisionPreview"></span>
+                      <span id="agent-vision-meta" class="agent-vision-meta"></span>
+                    </div>
+                    <div id="agent-vision-cams" class="agent-vision-cams" role="group">
+                      <button type="button" class="agent-vision-cam" data-vcam="head" aria-pressed="true" data-i="agentVisionHead"></button>
+                      <button type="button" class="agent-vision-cam" data-vcam="left_wrist" aria-pressed="false" data-i="agentVisionWristL"></button>
+                      <button type="button" class="agent-vision-cam" data-vcam="right_wrist" aria-pressed="false" data-i="agentVisionWristR"></button>
+                    </div>
+                  </div>
+                  <div id="agent-vision-stage" class="agent-vision-stage" data-tip="agentVisionZoom">
+                    <img id="agent-vision-img" alt="" hidden />
+                    <span id="agent-vision-empty" class="agent-vision-empty" data-i="agentVisionEmpty"></span>
+                  </div>
+                  <div id="agent-vision-strip" class="agent-vision-strip" hidden></div>
+                </section>
+                <div id="ghostty-host" class="ghostty-host"></div>
+              </div>
+              <div id="agent-ctx-view" class="agent-view agent-ctx-view" hidden>
+                <div class="agent-subbar">
+                  <span id="agent-ctx-meta" class="agent-stats"></span>
+                  <div class="agent-subbar-actions">
+                    <button id="agent-ctx-apply-reset" type="button" class="agent-head-btn" hidden data-i="agentApplyReset"></button>
+                    <button id="agent-ctx-copy" type="button" class="agent-head-btn" data-i="agentCopyPrompt"></button>
+                  </div>
+                </div>
+                <div class="agent-ctx-scroll">
+                  <p id="agent-ctx-lock-banner" class="ctx-lock-banner" hidden></p>
+                  <details id="ctx-block-core" class="ctx-block">
+                    <summary class="ctx-block-summary">
+                      <div class="ctx-block-head">
+                        <span class="ctx-block-title">
+                          <span class="ctx-step">1</span>
+                          <strong data-i="agentCtxCoreTitle"></strong>
+                          <span class="ctx-tag" data-i="agentCtxCoreSource"></span>
+                        </span>
+                        <span id="ctx-core-tok" class="ctx-tok"></span>
+                      </div>
+                      <p class="ctx-summary" data-i="agentCtxCoreSummary"></p>
+                    </summary>
+                    <pre id="ctx-core-text" class="ctx-pre"></pre>
+                  </details>
+                  <section id="ctx-block-policy" class="ctx-block">
+                    <div class="ctx-block-head">
+                      <span class="ctx-block-title">
+                        <span class="ctx-step">2</span>
+                        <strong data-i="agentCtxPolicyTitle"></strong>
+                        <span id="ctx-policy-tag" class="ctx-tag live"></span>
+                      </span>
+                      <span id="ctx-policy-tok" class="ctx-tok"></span>
+                    </div>
+                    <pre id="ctx-policy-text" class="ctx-pre"></pre>
+                  </section>
+                  <section id="ctx-block-goal" class="ctx-block">
+                    <div class="ctx-block-head">
+                      <span class="ctx-block-title">
+                        <span class="ctx-step">3</span>
+                        <strong data-i="agentCtxGoalTitle"></strong>
+                        <span class="ctx-tag live" data-i="agentCtxGoalSource"></span>
+                      </span>
+                      <span id="ctx-goal-tok" class="ctx-tok"></span>
+                    </div>
+                    <pre id="ctx-goal-text" class="ctx-pre"></pre>
+                  </section>
+                  <section id="ctx-block-custom" class="ctx-block ctx-block-editable">
+                    <div class="ctx-block-head">
+                      <span class="ctx-block-title">
+                        <span class="ctx-step">4</span>
+                        <strong data-i="agentCtxCustomTitle"></strong>
+                        <span class="ctx-tag" data-i="agentCtxCustomSource"></span>
+                      </span>
+                      <div class="ctx-head-right">
+                        <span id="ctx-custom-tok" class="ctx-tok"></span>
+                        <button id="agent-custom-clear" type="button" class="ctx-link-btn" hidden data-i="agentClear"></button>
+                      </div>
+                    </div>
+                    <textarea id="agent-custom-instructions" class="ctx-textarea" rows="3" spellcheck="false"></textarea>
+                  </section>
+                  <details id="ctx-block-tools" class="ctx-block">
+                    <summary class="ctx-block-summary">
+                      <div class="ctx-block-head">
+                        <span class="ctx-block-title">
+                          <span class="ctx-step">5</span>
+                          <strong data-i="agentCtxToolsTitle"></strong>
+                          <span id="ctx-tools-count" class="ctx-tag"></span>
+                        </span>
+                        <span id="ctx-tools-tok" class="ctx-tok"></span>
+                      </div>
+                      <div id="ctx-tools-pills" class="ctx-tools-pills"></div>
+                    </summary>
+                    <div id="ctx-tools-list" class="ctx-tools-list"></div>
+                  </details>
+                  <section id="ctx-block-messages" class="ctx-block">
+                    <div class="ctx-block-head">
+                      <span class="ctx-block-title">
+                        <span class="ctx-step">6</span>
+                        <strong id="ctx-messages-title"></strong>
+                        <span id="ctx-messages-tag" class="ctx-tag"></span>
+                      </span>
+                      <span id="ctx-messages-meta" class="ctx-tok"></span>
+                    </div>
+                    <pre id="ctx-opening-text" class="ctx-pre"></pre>
+                    <ol id="ctx-transcript-list" class="ctx-transcript-list" hidden></ol>
+                  </section>
+                </div>
+              </div>
+            </section>
+            <section id="teleop-panel" class="teleop-panel" data-aria="teleopDock" data-coupling="live" hidden>
+          <div class="remote-top">
+            <div class="remote-row">
+              <div id="teleop-active-side" class="tp-btn-row tp-side-row" role="group" data-aria="teleopActiveHand">
+                <button type="button" class="tp-pill left" data-select="left" aria-pressed="true">
+                  <i class="hand-dot" aria-hidden="true"></i><span data-i="teleopLeft"></span>
+                </button>
+                <button type="button" class="tp-pill both" data-select="both" aria-pressed="false" data-i="teleopBoth"></button>
+                <button type="button" class="tp-pill right" data-select="right" aria-pressed="false">
+                  <i class="hand-dot" aria-hidden="true"></i><span data-i="teleopRight"></span>
+                </button>
+              </div>
+              <button id="teleop-home-all" type="button" class="tp-btn" data-i="teleopHomeAll"></button>
+              <button id="teleop-stop" type="button" class="tp-btn danger" data-tip="teleopStopTip">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2" fill="currentColor"/></svg>
+                <span data-i="teleopStop"></span>
+              </button>
+            </div>
+            <div class="remote-row">
+              <div id="remote-mode" class="segmented" role="group" data-aria="remoteMode">
+                <button type="button" data-control="live" aria-pressed="true" data-i="remoteLive" data-tip="remoteLiveTip"></button>
+                <button type="button" data-control="stage" aria-pressed="false" data-i="remoteStage" data-tip="remoteStageTip"></button>
+              </div>
+              <output id="teleop-active-coords" data-tip="remoteCoords"></output>
+            </div>
+          </div>
+          <div class="remote-scroll">
+            <section class="tp-section remote-spatial" id="remote-spatial">
+              <div class="remote-row">
+                <div id="teleop-frame" class="segmented" role="group" data-aria="teleopFrame">
+                  <button type="button" data-frame="table" aria-pressed="true" data-i="frameTable"></button>
+                  <button type="button" data-frame="hand" aria-pressed="false" data-i="frameHand"></button>
+                  <button type="button" data-frame="camera" aria-pressed="false" data-i="frameCamera"></button>
+                </div>
+                <div class="segmented" id="remote-pivot" role="group" data-aria="remotePivot">
+                  <button type="button" data-pivot="grasp" aria-pressed="true" data-i="remoteGrip"></button>
+                  <button type="button" data-pivot="wrist" aria-pressed="false" data-i="remoteCenter"></button>
+                  <button type="button" data-pivot="tip" aria-pressed="false" data-i="remoteTipPivot"></button>
+                  <button type="button" data-pivot="offset" aria-pressed="false" data-i="remoteOffset"></button>
+                </div>
+              </div>
+              <div id="remote-offset" hidden></div>
+
+              <div id="remote-live-spatial" class="remote-live-spatial">
+                <div class="jog-step-row">
+                  <div id="remote-step-mm" class="segmented jog-step-group" role="group" data-aria="remoteLinearStep">
+                    <button type="button" data-step-mm="5" aria-pressed="false">5 mm</button>
+                    <button type="button" data-step-mm="20" aria-pressed="true">20 mm</button>
+                    <button type="button" data-step-mm="50" aria-pressed="false">50 mm</button>
+                  </div>
+                  <div id="remote-step-deg" class="segmented jog-step-group" role="group" data-aria="remoteAngularStep">
+                    <button type="button" data-step-deg="5" aria-pressed="false">5°</button>
+                    <button type="button" data-step-deg="15" aria-pressed="true">15°</button>
+                    <button type="button" data-step-deg="45" aria-pressed="false">45°</button>
+                  </div>
+                </div>
+                <div class="jog-deck">
+                  <div class="jog-xy" role="group" data-aria="remoteJogXy">
+                    <span class="jog-spacer" aria-hidden="true"></span>
+                    <button type="button" class="jog-btn" data-live-move="x:1" data-tip="remoteUp">
+                      <span class="jog-arrow" aria-hidden="true">▲</span><span>+X</span>
+                    </button>
+                    <span class="jog-spacer" aria-hidden="true"></span>
+                    <button type="button" class="jog-btn" data-live-move="y:1" data-tip="remoteLeft">
+                      <span class="jog-arrow" aria-hidden="true">◀</span><span>+Y</span>
+                    </button>
+                    <div id="remote-step-readout" class="jog-center" aria-hidden="true">20 mm</div>
+                    <button type="button" class="jog-btn" data-live-move="y:-1" data-tip="remoteRight">
+                      <span>−Y</span><span class="jog-arrow" aria-hidden="true">▶</span>
+                    </button>
+                    <span class="jog-spacer" aria-hidden="true"></span>
+                    <button type="button" class="jog-btn" data-live-move="x:-1" data-tip="remoteDown">
+                      <span class="jog-arrow" aria-hidden="true">▼</span><span>−X</span>
+                    </button>
+                    <span class="jog-spacer" aria-hidden="true"></span>
+                  </div>
+                  <div class="jog-z" role="group" data-aria="remoteLift">
+                    <button type="button" class="jog-btn" data-live-z="1" data-tip="dirUp">
+                      <span class="jog-arrow" aria-hidden="true">▲</span><span>+Z</span>
+                    </button>
+                    <output id="remote-live-z-val" class="jog-z-readout">Z —</output>
+                    <button type="button" class="jog-btn" data-live-z="-1" data-tip="dirDown">
+                      <span class="jog-arrow" aria-hidden="true">▼</span><span>−Z</span>
+                    </button>
+                  </div>
+                </div>
+                <div id="remote-goto-bar" class="goto-bar" role="group" data-aria="remoteGoto">
+                  <label class="goto-cell"><span>X</span><input id="remote-goto-x" type="number" step="1" min="50" max="950" aria-label="Target X mm"></label>
+                  <label class="goto-cell"><span>Y</span><input id="remote-goto-y" type="number" step="1" min="-550" max="550" aria-label="Target Y mm"></label>
+                  <label class="goto-cell"><span>Z</span><input id="remote-goto-z" type="number" step="1" min="0" max="550" aria-label="Target Z mm"></label>
+                  <button id="remote-goto-go" type="button" class="tp-btn goto-go" data-i="remoteGo"></button>
+                </div>
+                <div class="remote-live-orient">
+                  <div id="teleop-approach-bar" class="tp-btn-row" role="group" data-aria="teleopApproach">
+                    <button type="button" class="tp-pill" data-approach="top" aria-pressed="true" data-i="approachTop"></button>
+                    <button type="button" class="tp-pill" data-approach="upright" aria-pressed="false" data-i="approachUpright"></button>
+                    <button type="button" class="tp-pill" data-approach="side" aria-pressed="false" data-i="approachSide"></button>
+                  </div>
+                  <div class="remote-live-rot-grid">
+                    <div class="rot-cell">
+                      <button type="button" class="tp-btn rot-step" data-live-rot="bend:-1" aria-label="Bend minus">−</button>
+                      <span data-i="remoteBend"></span>
+                      <button type="button" class="tp-btn rot-step" data-live-rot="bend:1" aria-label="Bend plus">+</button>
+                    </div>
+                    <div class="rot-cell">
+                      <button type="button" class="tp-btn rot-step" data-live-rot="sway:-1" aria-label="Sway minus">−</button>
+                      <span data-i="remoteSway"></span>
+                      <button type="button" class="tp-btn rot-step" data-live-rot="sway:1" aria-label="Sway plus">+</button>
+                    </div>
+                    <div class="rot-cell">
+                      <button type="button" class="tp-btn rot-step" data-live-rot="twist:-1" aria-label="Twist counter-clockwise">↺</button>
+                      <span data-i="remoteTwist"></span>
+                      <button type="button" class="tp-btn rot-step" data-live-rot="twist:1" aria-label="Twist clockwise">↻</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="remote-stage-spatial" class="remote-stage-spatial" hidden>
+                <div class="remote-stage-col">
+                  <h3 data-i="remoteArm"></h3>
+                  <div id="remote-stage-xyz"></div>
+                </div>
+                <div class="remote-stage-col">
+                  <h3 data-i="remoteWrist"></h3>
+                  <div id="remote-stage-rot"></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="tp-section remote-hand" id="remote-hand">
+              <div class="tp-head">
+                <h3 data-i="remoteHand"></h3>
+                <div id="remote-force-bar" class="tp-btn-row" role="group" data-aria="teleopForce"></div>
+              </div>
+              <div id="remote-synergy-bar" class="remote-synergy-grid" role="group" data-aria="teleopGripMode"></div>
+              <div class="aperture-panel">
+                <div class="aperture-top">
+                  <div class="aperture-presets" role="group" data-aria="remoteAperture">
+                    <button type="button" class="tp-btn" data-aperture-preset="0" data-i="apertureClose"></button>
+                    <button type="button" class="tp-btn" data-aperture-preset="55" data-i="apertureHalf"></button>
+                    <button type="button" class="tp-btn" data-aperture-preset="115" data-i="apertureOpen"></button>
+                  </div>
+                  <div class="aperture-stepper">
+                    <button type="button" class="tp-btn step-nudge" data-aperture-step="-10" aria-label="Decrease aperture 10mm">−10</button>
+                    <label class="aperture-num-wrap">
+                      <input id="remote-aperture-num" type="number" min="0" max="135" step="1" value="85" aria-label="Aperture mm">
+                      <span>mm</span>
+                    </label>
+                    <button type="button" class="tp-btn step-nudge" data-aperture-step="10" aria-label="Increase aperture 10mm">+10</button>
+                  </div>
+                </div>
+                <input id="remote-aperture" class="aperture-bar" type="range" min="0" max="135" step="1" value="85" aria-label="Aperture slider">
+              </div>
+              <div class="remote-hand-detail">
+                <div id="remote-hand-map" class="finger-strip" role="group" data-aria="remoteSelectDigits"></div>
+                <div class="digit-role-row">
+                  <strong id="remote-selected-digit-label"></strong>
+                  <div id="remote-role-bar" class="digit-role-pills" role="group"></div>
+                </div>
+              </div>
+              <div id="remote-digit-trims" class="digit-trims-grid" hidden></div>
+            </section>
+
+            <section class="tp-section remote-sequence" id="remote-sequence" hidden>
+              <div class="tp-head">
+                <h3 data-i="remoteSequence"></h3>
+                <div id="remote-trigger-bar" class="segmented" role="group">
+                  <button type="button" data-trigger="reached" aria-pressed="true" data-i="triggerReached"></button>
+                  <button type="button" data-trigger="contact" aria-pressed="false" data-i="triggerContact"></button>
+                  <button type="button" data-trigger="held" aria-pressed="false" data-i="triggerHeld"></button>
+                </div>
+              </div>
+              <ol id="remote-step-list" class="remote-step-list"></ol>
+              <div class="remote-row">
+                <button type="button" id="remote-add-step" class="tp-btn" data-i="remoteAddStep" disabled></button>
+                <button type="button" id="remote-copy-ir" class="tp-btn" data-i="remoteCopyIr" disabled></button>
+              </div>
+            </section>
+            <details class="tp-section teleop-settings-fold" open>
+              <summary class="teleop-fold-head"><span data-i="teleopSettings"></span></summary>
+              <div id="teleop-settings" hidden>
+                <div class="setting">
+                  <span id="teleop-hover-label" data-i="teleopHover"></span>
+                  <div id="teleop-hover" class="segmented" role="group" aria-labelledby="teleop-hover-label">
+                    <button type="button" data-hover="0">0cm</button>
+                    <button type="button" data-hover="0.03">3cm</button>
+                    <button type="button" data-hover="0.06" aria-pressed="true">6cm</button>
+                    <button type="button" data-hover="0.1">10cm</button>
+                  </div>
+                </div>
+                <div class="setting">
+                  <span id="teleop-motion-label" data-i="teleopMotion"></span>
+                  <div id="teleop-motion" class="segmented" role="group" aria-labelledby="teleop-motion-label">
+                    <button type="button" data-motion="arc" aria-pressed="true" data-i="teleopArc"></button>
+                    <button type="button" data-motion="direct" data-i="teleopDirect"></button>
+                  </div>
+                </div>
+                <div class="setting">
+                  <span id="teleop-hud-label" data-i="teleopHud"></span>
+                  <div id="teleop-hud" class="segmented" role="group" aria-labelledby="teleop-hud-label">
+                    <button type="button" data-hud="off" aria-pressed="true" data-i="hudOff"></button>
+                    <button type="button" data-hud="grid" data-i="hudGrid"></button>
+                  </div>
+                </div>
+                <div class="setting">
+                  <span id="teleop-gizmo-label" data-i="teleopGizmo"></span>
+                  <div id="teleop-gizmo" class="segmented" role="group" aria-labelledby="teleop-gizmo-label">
+                    <button type="button" data-gizmo="off" aria-pressed="false" data-i="gizmoOff"></button>
+                    <button type="button" data-gizmo="minimal" aria-pressed="true" data-i="gizmoMinimal"></button>
+                    <button type="button" data-gizmo="full" aria-pressed="false" data-i="gizmoFull"></button>
+                  </div>
+                </div>
+                <div id="teleop-guards" class="teleop-guard-row" role="group" data-aria="teleopGuards">
+                  <button type="button" id="teleop-contact-stop" class="tp-btn" aria-pressed="false" data-i="guardContactStop" data-tip="guardContactTip"></button>
+                  <button type="button" id="teleop-slip-stop" class="tp-btn" aria-pressed="true" data-i="guardSlipStop" data-tip="guardSlipTip"></button>
+                  <button type="button" id="teleop-release-lift" class="tp-btn" aria-pressed="false" data-i="guardReleaseLift" data-tip="guardReleaseLiftTip"></button>
+                </div>
+                <div class="setting" id="teleop-goal-row" hidden>
+                  <span data-i="teleopGoal"></span>
+                  <output id="teleop-goal-status" class="teleop-goal-badge"></output>
+                </div>
+                <div class="teleop-sidebar-actions">
+                  <button id="teleop-export" type="button" class="outline" data-i="export"></button>
+                </div>
+              </div>
+            </details>
+          </div>
+          <div class="remote-bottom">
+            <div class="remote-row">
+              <div id="remote-status" role="status"></div>
+              <span id="remote-error"></span>
+            </div>
+            <div class="remote-row">
+              <div id="teleop-speed" class="segmented" role="group" data-aria="teleopSpeed">
+                <button type="button" data-profile="creep" data-i="speedCreep"></button>
+                <button type="button" data-profile="slow" data-i="speedSlow"></button>
+                <button type="button" data-profile="normal" aria-pressed="true" data-i="speedNormal"></button>
+                <button type="button" data-profile="fast" data-i="speedFast"></button>
+              </div>
+              <div id="remote-actions" hidden>
+                <button type="button" class="tp-btn" id="remote-clear" data-tip="remoteClear"><svg><use href="#i-reset"/></svg></button>
+                <button type="button" class="primary" id="remote-run" disabled><svg><use href="#i-play"/></svg><span data-i="remoteRun"></span></button>
+              </div>
+              <span id="live-hint" data-i="remoteImmediate"></span>
+            </div>
+          </div>
+            </section>
+          </div>
+        </aside>
+        </main>
+        </div>
+        <p id="setup-hint" role="status" hidden></p>
+        <footer id="transport-bar">
+          <div id="transport" class="actions">
+            <button id="play" class="primary">
+              <svg aria-hidden="true"><use id="play-icon" href="#i-play" /></svg><span id="play-label"></span>
+            </button>
+            <button id="step" class="icon" data-tip="step">
+              <svg><use href="#i-step" /></svg>
+            </button>
+            <button id="reset" class="icon" data-tip="reset">
+              <svg><use href="#i-reset" /></svg>
+              <span id="end-label" data-i="endRun" hidden></span>
+            </button>
+          </div>
+          <div class="timeline">
+            <div id="activity" class="activity" data-tip="activityHint">
+              <div class="lane-names" aria-hidden="true">
+                <span data-i="laneLeftArm"></span><span data-i="laneLeftHand"></span
+                ><span data-i="laneRightArm"></span><span data-i="laneRightHand"></span>
+              </div>
+              <canvas id="activity-canvas"></canvas>
+            </div>
+            <progress id="progress" value="0" max="1" data-aria="timeline"></progress>
+          </div>
+          <div class="timing">
+            <span id="status"></span
+            ><span id="clock"><span id="seconds">0.00</span> s<span id="limit" class="muted"></span></span
+            ><span id="tick" class="muted"></span>
+          </div>
+        </footer>
+      </div>
+    </div>
+    <input type="file" id="task-file" accept=".json,application/json" multiple hidden />
+    <input type="file" id="record-file" accept=".json,application/json" hidden />
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

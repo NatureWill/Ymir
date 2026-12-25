@@ -1,0 +1,107 @@
+{
+  "arm": {
+    "servo": {
+      "source": "Both ROKAE AR5-5-08 arms, J1-J7. stiffnessNmPerRad matches the nominal joint-impedance stiffness profile. Each servo is damped at dampingRatio against its stiffness and joint-space inertia at Home (armature included), matching identified second-order command-to-position responses (effective damping ratios ~0.41-0.57). armatureKgM2 is a nominal simulator estimate.",
+      "stiffnessNmPerRad": [400.0, 400.0, 300.0, 375.0, 150.0, 150.0, 120.0],
+      "dampingRatio": 0.5,
+      "armatureKgM2": 0.04
+    },
+    "controlLimits": {
+      "source": "Joint-impedance control-limit profile for ROKAE AR5-5-08: controller position limits of J1-J7 and the four half-spaces of the J6/J7 coupled polygon 41|J6| + 37|J7| <= 4273 degrees, both inset by forceMotionInsetDeg to form the driver admission envelope.",
+      "positionJointLimitsDeg": [
+        [-178.0, 178.0],
+        [-120.0, 120.0],
+        [-178.0, 178.0],
+        [-60.0, 145.0],
+        [-178.0, 178.0],
+        [-60.0, 60.0],
+        [-90.0, 90.0]
+      ],
+      "coupledConstraintsDeg": [
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, 41.0, 37.0], "upperBoundDeg": 4273.0 },
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, 41.0, -37.0], "upperBoundDeg": 4273.0 },
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, -41.0, 37.0], "upperBoundDeg": 4273.0 },
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, -41.0, -37.0], "upperBoundDeg": 4273.0 }
+      ],
+      "forceMotionInsetDeg": 7.5
+    },
+    "home": {
+      "source": "Canonical ROKAE-convention J1-J7 reset posture of each arm, recorded as each arm joint's home in the workcell manifest.",
+      "positionsDeg": {
+        "left": [90.0, 90.0, -90.0, 90.0, 0.0, 0.0, 0.0],
+        "right": [-90.0, 90.0, 90.0, 90.0, 0.0, 0.0, 0.0]
+      }
+    },
+    "tracker": {
+      "source": "ROKAE default 30 Hz stream tracker profile per joint J1-J7 (segmentS = 1/30 s).",
+      "profile": {
+        "algorithm": "stream_tracker_v3",
+        "segmentS": 0.03333333333333333,
+        "responseTimeS": 0.015,
+        "dampingRatio": 1.1,
+        "velocityRadS": [2.0, 2.0, 2.5, 2.5, 2.5, 2.5, 2.5],
+        "accelerationRadS2": [80.0, 80.0, 90.0, 80.0, 80.0, 120.0, 120.0],
+        "jerkRadS3": [8000.0, 8000.0, 16000.0, 16000.0, 24000.0, 24000.0, 24000.0],
+        "eefAngularVelocityRadS": 4.0
+      }
+    }
+  },
+  "hand": {
+    "servo": {
+      "source": "Both Wuji Hand 2.1 hands, every joint. The v2 MIT command carries position and velocity with zero feedforward torque. stiffnessNmPerRad is the nominal simulator position gain, and velocity damping preserves the mitKd:mitKp ratio. armatureKgM2 is a nominal simulator estimate.",
+      "stiffnessNmPerRad": 2.0,
+      "mitKp": 5.0,
+      "mitKd": 0.1,
+      "armatureKgM2": 0.0008
+    },
+    "tracker": {
+      "source": "Wuji Hand 2.1 stream tracker profile (30 Hz target segments, 250 Hz wuji-v2-mit@1 command execution).",
+      "profile": {
+        "algorithm": "stream_tracker_v3",
+        "execution": { "id": "wuji-v2-mit@1", "commandHz": 250 },
+        "segmentS": 0.03333333333333333,
+        "responseTimeS": 0.012,
+        "dampingRatio": 1.1,
+        "velocityRadS": 10.0,
+        "accelerationRadS2": 200.0,
+        "jerkRadS3": 48000.0
+      }
+    }
+  },
+  "finishes": {
+    "source": "Surface finishes (sRGB base color, roughness, metallic, and optional normal map) for each drawn part of the robot in the Three.js renderer.",
+    "kinds": {
+      "arm_paint": { "color": "#e2e1df", "roughness": 0.44, "metallic": 0 },
+      "wrist_mount": { "color": "#1f2123", "roughness": 0.54, "metallic": 0.08 },
+      "wrist_flange": { "color": "#1f2123", "roughness": 0.46, "metallic": 0.18 },
+      "wrist_bracket": { "color": "#1d1e21", "roughness": 0.5, "metallic": 0.12 },
+      "wrist_spacer": { "color": "#90959b", "roughness": 0.42, "metallic": 0.65 },
+      "camera_ring": { "color": "#1f2123", "roughness": 0.45, "metallic": 0.16 },
+      "camera_lens": { "color": "#16181b", "roughness": 0.2, "metallic": 0.32 },
+      "arm_cap": { "color": "#d17d35", "roughness": 0.3, "metallic": 1 },
+      "glove_knit": { "color": "#0d0d0d", "roughness": 0.9, "metallic": 0, "normalMap": "knit" },
+      "nail_plate": { "color": "#dfe2e6", "roughness": 0.18, "metallic": 0.95 },
+      "nail_screw": { "color": "#141417", "roughness": 0.92, "metallic": 0 },
+      "frame": { "roughness": 0.47, "metallic": 0.14 }
+    },
+    "parts": [
+      ["^AR5-5_08[LR]-", "arm_paint"],
+      ["^(left|right)_step_part_00_", "wrist_mount"],
+      ["^(left_step_part_06|right_step_part_01)_", "wrist_flange"],
+      ["^(left_step_part_01|right_step_part_02)_", "wrist_bracket"],
+      ["^(left_step_part_02|right_step_part_03)_", "camera_lens"],
+      ["^(left_step_part_0[34]|right_step_part_0[45])_", "camera_ring"],
+      ["^(left_step_part_05|right_step_part_06)_", "wrist_spacer"],
+      ["_link6_cap$", "arm_cap"],
+      ["^[lr]_glove$", "glove_knit"],
+      ["_nail_plate$", "nail_plate"],
+      ["_nail_screw$", "nail_screw"],
+      ["^(torso_link|head_camera)_", "frame"]
+    ]
+  },
+  "drawn": {
+    "source": "Visual-only robot attachments beyond the URDF: dual-quaternion-skinned knitted gloves, fingertip dorsal plates and screws, and link-6 anodized end caps generated by scripts/build_drawn_parts.py, plus a woven-thread tangent-space normal map.",
+    "parts": "hardware/rokae-wuji-drawn.npz",
+    "maps": { "knit": "hardware/glove-knit-normal.png" }
+  }
+}

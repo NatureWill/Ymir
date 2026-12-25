@@ -1,0 +1,664 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Ymir task",
+  "type": "object",
+  "additionalProperties": false,
+  "description": "A task assembles four things that stand on their own: the robot, the scene, the instruction and the success rule. A run may give or replace any of them. The policy and the time limit belong to the run.",
+  "required": [
+    "schemaVersion",
+    "id",
+    "robot",
+    "scene",
+    "episodes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+    },
+    "robot": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "description": "The robot the task was assembled for, as `sim inspect` names the workcell before its revision: rokae-wuji. A run's result names the revision it ran on."
+    },
+    "scene": {
+      "description": "The scene: a name `sim scene list` gives, the path of a scene file relative to this file, or the scene itself.",
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "type": "string",
+        "minLength": 1
+      },
+      "else": {
+        "$ref": "#/definitions/scene"
+      }
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "The instruction a policy receives."
+    },
+    "success": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "settle@1"
+            },
+            "anytime": {
+              "$ref": "#/definitions/anytime"
+            },
+            "object": {
+              "$ref": "#/definitions/name"
+            }
+          },
+          "description": "The object falls at least 2 cm and comes to rest upright on the table. It defaults to the first declared object."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "minTravelM"
+          ],
+          "properties": {
+            "type": {
+              "const": "push@1"
+            },
+            "anytime": {
+              "$ref": "#/definitions/anytime"
+            },
+            "object": {
+              "$ref": "#/definitions/name"
+            },
+            "minTravelM": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "description": "After table support, robot contact moves the object at least minTravelM and it comes to rest. It defaults to the first declared object."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "stack@1"
+            },
+            "anytime": {
+              "$ref": "#/definitions/anytime"
+            },
+            "objects": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/definitions/name"
+              }
+            },
+            "ordered": {
+              "type": "boolean",
+              "default": false,
+              "description": "The objects list the tower from bottom to top. A complete tower in another order fails as stacked_wrong_order, and the result reports orderedLevels, the levels from the bottom that follow the list."
+            },
+            "bottom": {
+              "$ref": "#/definitions/name",
+              "description": "The one object of the tower that must stand on the table, whatever the order of the others. A complete tower on another object fails as stacked_wrong_order. A goal without it resolves, hashes and scores as before."
+            },
+            "uprightRad": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.1416,
+              "description": "How far the own +z axis of each object may lean from the vertical, as for a mug that must stand on its plate. A complete tower with an object that leans farther fails as stacked_not_upright, and the result reports tiltRad, the largest lean. A goal without it accepts an object that lies in the tower, and resolves, hashes and scores as before."
+            },
+            "maxOffsetM": {
+              "type": "number",
+              "minimum": 0,
+              "description": "How far apart the centers of two objects adjacent in height may stand along the table, as for a mug that must stand in the middle of its plate. A complete tower with a wider offset fails as stacked_off_center. The result reports the largest offset as stackOffsetM whether or not the goal bounds it."
+            }
+          },
+          "description": "The objects rest in one tower, released by the robot, in any order unless ordered is set. They default to every declared object, at least two."
+        }
+      ]
+    },
+    "episodes": {
+      "if": {
+        "type": "array"
+      },
+      "then": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 256,
+        "items": {
+          "$ref": "#/definitions/episode"
+        },
+        "description": "The episodes one by one, of distinct seeds."
+      },
+      "else": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seeds"
+        ],
+        "properties": {
+          "seeds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          }
+        },
+        "description": "One episode per seed. Each object starts where the scene sets it, moved by its seeded jitter."
+      }
+    },
+    "horizonTicks": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 144000,
+      "default": 18000,
+      "description": "Suggested simulation horizon in ticks when the run has no time limit override."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "set",
+        "source",
+        "trials",
+        "candidates",
+        "rejected"
+      ],
+      "properties": {
+        "set": {
+          "enum": [
+            "scoring",
+            "validation"
+          ],
+          "description": "scoring: the seeds a benchmark's score is reported on. validation: seeds kept apart to compare with a reference run, never part of a score."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The list the candidates come from."
+        },
+        "trials": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The trials the source plans for the set."
+        },
+        "examined": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "For a scoring set, how many candidates of the source were examined, in order from the first."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "The source's candidate of each seed, in the order of seeds."
+        },
+        "paperTrials": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "For a validation set, the reference run's trial of each seed, in the order of seeds."
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rejection"
+          },
+          "description": "The candidates the reset check rejected, or the source's own reset could not lay out, and why."
+        },
+        "paperRejected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rejection"
+          },
+          "description": "For a validation set, the candidates the reference run rejected, with the reset check's verdict on each, check null where it accepts."
+        }
+      },
+      "description": "Where the episodes come from and which candidates a reset check rejected, with one candidate per episode in their order. A run does not read it."
+    }
+  },
+  "definitions": {
+    "rejection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate",
+        "seed",
+        "check"
+      ],
+      "properties": {
+        "candidate": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "paperTrial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "check": {
+          "enum": [
+            "geometry",
+            "settle",
+            "reset",
+            null
+          ],
+          "description": "geometry: at the start the robot touches the table or an object. settle: the objects did not come to rest at their start. reset: the source's own reset raised."
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "anytime": {
+      "type": "boolean",
+      "default": false,
+      "description": "Decide the verdict at the first tick at which the rule's success condition holds, and keep it however the episode continues. The episode still runs to its time limit, and the result reports the reason and metrics of that tick and the tick as successTick, or null if the condition never held. Otherwise the rule is evaluated once, at the end of the episode."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "description": "A workcell object, as `sim inspect` lists them."
+    },
+    "pose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "positionM"
+      ],
+      "properties": {
+        "positionM": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          },
+          "description": "Origin of the object frame."
+        },
+        "yawRad": {
+          "type": "number",
+          "default": 0,
+          "description": "Rotation about the vertical axis."
+        },
+        "rollRad": {
+          "type": "number",
+          "description": "Rotation about the world x axis, applied before yawRad."
+        },
+        "pitchRad": {
+          "type": "number",
+          "description": "Rotation about the world y axis, applied after rollRad and before yawRad."
+        },
+        "joints": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Start positions of the object's moving parts in this episode, by joint name, in radians or meters, in place of the scene's."
+        }
+      }
+    },
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/name"
+        },
+        "positionM": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          },
+          "description": "Initial origin of the object frame. An upright object rests with its origin -boundsM[0][2] above the work surface. An object gives it unless every episode of the task gives the object a pose."
+        },
+        "yawRad": {
+          "type": "number",
+          "default": 0,
+          "description": "Initial rotation about the vertical axis."
+        },
+        "rollRad": {
+          "type": "number",
+          "description": "Initial rotation about the world x axis, applied before yawRad. A quarter turn lays an upright object on its side. The placement checks use the turned bounds."
+        },
+        "pitchRad": {
+          "type": "number",
+          "description": "Initial rotation about the world y axis, applied after rollRad and before yawRad, for an object that rests leaning, as a mallet on its head and the end of its handle."
+        },
+        "jitterXYM": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Seeded uniform half-range in metres on each horizontal axis."
+        },
+        "jitterYawRad": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seeded uniform half-range in radians of a turn about the vertical, added to yawRad. The object's start bounds cover every heading it may take."
+        },
+        "jitterYawMinRad": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The least seeded turn in radians, at most jitterYawRad: the seed turns the object to either side by an angle uniform between the two, so that an object the task turns back never starts where it should end."
+        },
+        "jitterWith": {
+          "type": "string",
+          "description": "Another object of the scene that this object moves with: it takes that object's two seeded offsets in place of its own, and that object's seeded turn carries it round that object's place, so that both start as posed against each other: a lid on its pot, discs on their peg, a tube in its rack. Its own jitterYawRad turns it further about itself. That object draws its own offsets, and this one gives no jitterXYM. Objects that move together are not checked against each other at the start. An episode's pose of this object is its place before the seed moves the two."
+        },
+        "joints": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Start positions of the object's moving parts by joint name, in radians for a hinge and meters for a slide, within the range `sim inspect` lists under the object's joints. Omitted joints start at zero. The placement checks use the bounds at zero."
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tick",
+        "targets"
+      ],
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targets": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 54,
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Named absolute joint targets in radians, applied at the start of this tick."
+        }
+      }
+    },
+    "surface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "topM",
+        "centerM",
+        "halfSizeM",
+        "thicknessM",
+        "rgba",
+        "friction"
+      ],
+      "description": "A box that objects are set on. A scene has one so far, named table, and its geom is table_top.",
+      "properties": {
+        "name": {
+          "const": "table"
+        },
+        "topM": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Height of the surface's top in meters."
+        },
+        "centerM": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          },
+          "description": "x and y of the surface's center."
+        },
+        "halfSizeM": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "thicknessM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "rgba": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "friction": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "description": "Sliding, torsional and rolling friction of the surface."
+        }
+      }
+    },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type",
+        "posM",
+        "halfSizeM",
+        "rgba"
+      ],
+      "description": "A fixed box or plane of the scene, such as the floor, a leg or a rail. It collides and nothing moves it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "not": {
+            "const": "table_top"
+          }
+        },
+        "type": {
+          "enum": [
+            "box",
+            "plane"
+          ]
+        },
+        "posM": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        },
+        "halfSizeM": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "description": "Three half sizes of a box, or two of a plane."
+        },
+        "rgba": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Everything of an episode but the robot, in a frame of its own in meters with z up, in which the robot stands at the origin: a work surface with fixtures, and the objects set on it. A scene gives its surface and fixtures itself, or extends a scene that does and adds its objects after that scene's. `sim scene list` lists the scenes that have a name.",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "description": "The scene's name. A scene file is named after it."
+        },
+        "extends": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The scene this one stands in: a name `sim scene list` gives, or the path of a scene file, relative to this file. This scene keeps that scene's surface and fixtures unless it gives surfaces of its own, and its objects follow that scene's."
+        },
+        "surfaces": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "$ref": "#/definitions/surface"
+          },
+          "description": "The work surface. A scene that gives it gives its fixtures too."
+        },
+        "fixtures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/fixture"
+          }
+        },
+        "contact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "timeConstS",
+            "dampingRatio"
+          ],
+          "properties": {
+            "timeConstS": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "dampingRatio": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "description": "How a contact closes where a geom states no time constant of its own: the time constant in seconds and the damping ratio, MuJoCo's solref. It holds for the scene's surface, fixtures and objects, and for any geom of the robot that states none. A scene gives it with its surface. Without it a contact closes over MuJoCo's 0.02 s."
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/object"
+          },
+          "description": "Catalog objects on the work surface, each at most once, starting apart. Fixed markers, which `sim inspect` flags with marker, stay where they are placed, touch nothing and may lie under other objects. Fixed objects, flagged with fixed, stay where they are placed and collide; only their moving parts move. Objects the scene omits are not in it. Every per-object list in results and recordings follows this order, markers included."
+        }
+      }
+    },
+    "episode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seed"
+      ],
+      "description": "One episode of a task with what is its own: where objects start and how the instruction is worded.",
+      "properties": {
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "poses": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/pose"
+          },
+          "description": "Where objects start in this episode, by name, in place of their start in the scene. Such a pose comes from a sampler that keeps the objects apart and on the surface by their shapes, so the object only has to stand above the surface with its origin over it."
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The instruction a policy receives in this episode, in place of the task's prompt."
+        },
+        "success": {
+          "type": "object",
+          "description": "Goal fields of this episode that stand in place of the task's success fields, as the angle a knob is set to or the drawer that is opened. The episode keeps the task's rule: its type is the task's. The whole goal is checked as the task's is."
+        }
+      }
+    },
+    "actions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "kind",
+        "commands"
+      ],
+      "description": "Actions a run plays back without feedback, given with --actions: named joint targets at their ticks, through the robot's drivers.",
+      "properties": {
+        "format": {
+          "const": "ymir-actions@1"
+        },
+        "kind": {
+          "const": "joint"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/command"
+          },
+          "description": "Targets in increasing ticks."
+        }
+      }
+    }
+  }
+}

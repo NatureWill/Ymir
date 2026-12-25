@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="744" viewBox="0 0 1000 744" role="img" aria-labelledby="title description">
+<title id="title">Ymir — simulation architecture</title>
+<desc id="description">Conceptual architecture. A CLI and a browser workbench form the interactive profile in TypeScript. An embedding program, such as a task benchmark, runs episodes through the same library and adds success rules, teachers and object libraries at the places a diamond marks. GPU physics and GPU ray-traced rendering are planned for a future release (TBD) using the same task, scorer and recording contracts. Inside a simulation episode, Execution holds the Episode runner, the Controller and the Task scorer. World holds Physics (MuJoCo WASM and native MuJoCo) and the Three.js Renderer (WebGL and WebGPU with unified Head, Wrist and Orbit views) over the nominal ROKAE-Wuji workcell. Execution sends 54-DOF joint targets to World and receives measured state, contact and Head plus Wrist camera RGB. The episode runner writes actions and measurements to Recording. The controller runs replay actions, privileged teachers built on deterministic ir/motion combinators, ymir-ir@1 hybrid control graphs compiled onto the 600 Hz RT kernel from human Live/Stage teleop or an agent, or action blocks from the remote Natura-1 policy (with optional VLM orchestration).</desc>
+<style>
+text{font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace;font-size:12.5px;fill:#131820}
+.title{font-family:Archivo,'IBM Plex Sans','Helvetica Neue',Arial,sans-serif;font-weight:700;font-size:12.5px;letter-spacing:.08em}
+.name{font-size:14px;font-weight:600}.mut{fill:#69737F;font-size:11.5px}.small{font-size:12.5px}.purple{fill:#42509F}.amber{fill:#96590F}.gray{fill:#69737F}
+.box{fill:#FFFFFF;stroke:#C2C9D4;stroke-width:1.2}.strip{fill:#EAEEF4;stroke:#C2C9D4;stroke-width:1.2}
+.runtime{fill:#EAECF8;stroke:#42509F;stroke-width:1.4}.records{fill:#F4F6F9;stroke:#C2C9D4;stroke-width:1.4}.planned{fill:#FFFFFF;stroke:#96590F;stroke-width:1.4}
+.dash{stroke-dasharray:4 4}.flow,.control,.proposed{fill:none;stroke-width:1.4}.flow{stroke:#3F4956}.control{stroke:#42509F}.proposed{stroke:#96590F}.rule{stroke:#C2C9D4;stroke-width:1.2}
+</style>
+<defs>
+<marker id="gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><polygon fill="#3F4956" points="0,1 10,5 0,9"/></marker>
+<marker id="purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><polygon fill="#42509F" points="0,1 10,5 0,9"/></marker>
+<marker id="amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><polygon fill="#96590F" points="0,1 10,5 0,9"/></marker>
+</defs>
+<rect width="1000" height="744" fill="#FFFFFF"/>
+
+<rect x="40" y="14" width="290" height="56" rx="3" class="box"/>
+<text x="56" y="37" class="name">CLI · Workbench</text>
+<text x="56" y="58" class="mut">Interactive profile · TypeScript</text>
+
+<rect x="355" y="14" width="290" height="56" rx="3" class="box"/>
+<text x="371" y="37" class="name">Embedding program</text>
+<text x="371" y="58" class="mut">Task suites &amp; benchmarks</text>
+
+<rect x="670" y="14" width="290" height="56" rx="3" class="planned dash"/>
+<text x="686" y="37" class="name">GPU Sim &amp; Render (TBD)</text>
+<text x="686" y="58" class="mut">Upcoming release · headless GPU</text>
+
+<rect x="20" y="104" width="960" height="318" rx="10" class="runtime"/>
+<text x="960" y="128" text-anchor="end" class="title purple">SIMULATION EPISODE</text>
+
+<rect x="40" y="140" width="380" height="266" rx="5" class="box"/>
+<text x="56" y="166" class="name">Execution</text>
+<text x="404" y="166" text-anchor="end" class="mut">Clock, decisions, verdict</text>
+<rect x="56" y="186" width="348" height="44" rx="4" class="box"/>
+<text x="70" y="213" class="name">Task scorer <tspan class="purple">◆</tspan></text>
+<text x="390" y="213" text-anchor="end" class="mut">Verdict from measurements</text>
+<rect x="56" y="240" width="348" height="28" rx="3" class="strip"/>
+<text x="230" y="259" text-anchor="middle" class="small">Control → drive → step → measure → score</text>
+
+<rect x="56" y="280" width="154" height="112" rx="4" class="box"/>
+<text x="70" y="306" class="name">Episode runner</text>
+<text x="70" y="330" class="mut">Fixed 600 Hz ticks</text>
+<text x="70" y="350" class="mut">Run lifecycle</text>
+<text x="70" y="370" class="mut">Trace &amp; replay</text>
+<rect x="226" y="280" width="178" height="112" rx="4" class="box"/>
+<text x="236" y="304" class="name">Controller</text>
+<text x="236" y="324" class="mut" style="font-size:10.4px">Actions · Replay · Natura-1</text>
+<text x="236" y="342" class="mut" style="font-size:10.8px">Teachers ← ir/motion</text>
+<text x="236" y="360" class="mut" style="font-size:10.8px">Teleop ← ymir-ir@1</text>
+<text x="236" y="378" class="mut" style="font-size:10.5px">Compiler → 600 Hz kernel</text>
+<path d="M226 336H211" class="control" marker-end="url(#purple)"/>
+
+<rect x="580" y="140" width="380" height="266" rx="5" class="box"/>
+<text x="596" y="166" class="name">World</text>
+<text x="944" y="166" text-anchor="end" class="mut">Robot, objects, cameras</text>
+<rect x="596" y="186" width="166" height="170" rx="4" class="box"/>
+<text x="610" y="212" class="name">Physics</text>
+<text x="610" y="236" class="mut">Joints · limits</text>
+<text x="610" y="256" class="mut">Contact · state</text>
+<path d="M610 274H748" class="rule"/>
+<text x="610" y="298" class="small">MuJoCo WASM</text>
+<text x="610" y="318" class="small">Native MuJoCo</text>
+<text x="610" y="338" class="small amber">GPU Physics (TBD)</text>
+<rect x="778" y="186" width="166" height="170" rx="4" class="box"/>
+<text x="792" y="212" class="name">Renderer</text>
+<text x="792" y="236" class="mut">Head &amp; Wrist RGB</text>
+<text x="792" y="256" class="mut">Unified Orbit view</text>
+<path d="M792 274H930" class="rule"/>
+<text x="792" y="298" class="small">Three.js</text>
+<text x="792" y="318" class="mut">WebGL · WebGPU</text>
+<text x="792" y="338" class="small amber">GPU Render (TBD)</text>
+<rect x="596" y="364" width="348" height="28" rx="3" class="strip"/>
+<text x="770" y="383" text-anchor="middle" class="small">Workcell <tspan class="purple">◆</tspan> · ROKAE arms · Wuji hands</text>
+
+<path d="M130 70V140" class="flow" marker-end="url(#gray)"/>
+<text x="144" y="92" class="small">Task JSON · seed · policy</text>
+<path d="M450 70V104" class="flow" marker-end="url(#gray)"/>
+<text x="464" y="92" class="small"><tspan class="purple">◆</tspan> Rules · teachers · objects</text>
+<path d="M760 70V104" class="proposed dash" marker-end="url(#amber)"/>
+<text x="774" y="92" class="mut">Same task, scorer, recording</text>
+
+<path d="M420 226H580" class="control" marker-end="url(#purple)"/>
+<text x="500" y="214" text-anchor="middle" class="small">54-DOF joint targets</text>
+<path d="M580 300H420" class="control" marker-end="url(#purple)"/>
+<text x="500" y="288" text-anchor="middle" class="small">Measured state</text>
+<text x="500" y="318" text-anchor="middle" class="mut" style="font-size:10.5px">contact · Head/Wrist RGB</text>
+
+<rect x="20" y="538" width="960" height="170" rx="10" class="records"/>
+<text x="500" y="563" text-anchor="middle" class="title gray">RECORDING · POLICIES</text>
+
+<rect x="40" y="574" width="290" height="116" rx="5" class="box"/>
+<text x="56" y="600" class="name">Recording</text>
+<text x="56" y="622" class="mut">Issued actions · sampled state</text>
+<text x="56" y="640" class="mut">Contacts · verdict</text>
+<rect x="56" y="652" width="258" height="26" rx="3" class="strip"/>
+<text x="185" y="670" text-anchor="middle" class="small">Task · seed · versions</text>
+
+<rect x="355" y="574" width="290" height="116" rx="5" class="box"/>
+<text x="371" y="600" class="name">Agent · Live/Stage Remote</text>
+<text x="371" y="622" class="mut">VLM / MCP / human · 4 tools</text>
+<text x="371" y="640" class="mut">JS / ymir-ir@1 programs out</text>
+<rect x="371" y="652" width="258" height="26" rx="3" class="strip"/>
+<text x="500" y="670" text-anchor="middle" class="small">Physics runs during inference</text>
+
+<rect x="670" y="574" width="290" height="116" rx="5" class="box"/>
+<text x="686" y="600" class="name">Natura-1 policy</text>
+<text x="686" y="622" class="mut">Physical foundation model · WebSocket</text>
+<text x="686" y="640" class="mut">Images in · action blocks out</text>
+<rect x="686" y="652" width="258" height="26" rx="3" class="strip"/>
+<text x="815" y="670" text-anchor="middle" class="small">Sync · Async · VLM orchestrator</text>
+
+<path d="M80 392V574" class="flow" marker-end="url(#gray)"/>
+<text x="94" y="458" class="small">record</text>
+<text x="94" y="476" class="mut">actions + measurements</text>
+<path d="M264 574V392" class="flow" marker-end="url(#gray)"/>
+<text x="250" y="514" text-anchor="end" class="small">replay actions</text>
+<path d="M324 392V504H610V574" class="control" marker-start="url(#purple)" marker-end="url(#purple)"/>
+<text x="336" y="492" class="small">Head/Wrist RGB + telemetry ⇄ JS / ymir-ir@1</text>
+<path d="M378 392V454H815V574" class="control" marker-start="url(#purple)" marker-end="url(#purple)"/>
+<text x="596" y="442" text-anchor="middle" class="small">Camera images ⇄ action blocks</text>
+
+<text x="20" y="730" class="mut">Solid: implemented · dashed and amber: TBD upcoming release · <tspan class="purple">◆</tspan> extended by an embedding program</text>
+<text x="980" y="730" text-anchor="end" class="mut">Conceptual architecture</text>
+</svg>

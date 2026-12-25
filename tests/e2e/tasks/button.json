@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "button-settle",
+  "robot": "rokae-wuji",
+  "scene": {
+    "extends": "workstation",
+    "objects": [
+      {
+        "name": "spring_button",
+        "positionM": [
+          0.55,
+          0.12,
+          0.55
+        ],
+        "joints": {
+          "button": -0.004
+        }
+      }
+    ]
+  },
+  "success": {
+    "type": "settle@1"
+  },
+  "episodes": {
+    "seeds": [
+      42
+    ]
+  },
+  "horizonTicks": 600
+}

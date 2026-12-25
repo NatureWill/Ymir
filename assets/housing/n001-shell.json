@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "source": "N001_Lite/n001_fixed",
+  "anchorShape": "torso_link_visual_0",
+  "parts": [
+    {
+      "name": "n001_shell_body_front",
+      "material": "ShellMatteWhiteLogo",
+      "vertices": {
+        "offset": 0,
+        "count": 29580
+      },
+      "normals": {
+        "offset": 118320,
+        "count": 29580
+      },
+      "indices": {
+        "offset": 236640,
+        "count": 42708
+      },
+      "uvs": {
+        "offset": 407472,
+        "count": 19720
+      }
+    },
+    {
+      "name": "n001_shell_body_rear",
+      "material": "ShellMatteWhite",
+      "vertices": {
+        "offset": 486352,
+        "count": 97095
+      },
+      "normals": {
+        "offset": 874732,
+        "count": 97095
+      },
+      "indices": {
+        "offset": 1263112,
+        "count": 103830
+      }
+    },
+    {
+      "name": "n001_shell_head_front",
+      "material": "ShellMatteWhite",
+      "vertices": {
+        "offset": 1678432,
+        "count": 11346
+      },
+      "normals": {
+        "offset": 1723816,
+        "count": 11346
+      },
+      "indices": {
+        "offset": 1769200,
+        "count": 16500
+      }
+    },
+    {
+      "name": "n001_shell_head_rear",
+      "material": "ShellMatteWhite",
+      "vertices": {
+        "offset": 1835200,
+        "count": 5634
+      },
+      "normals": {
+        "offset": 1857736,
+        "count": 5634
+      },
+      "indices": {
+        "offset": 1880272,
+        "count": 8700
+      }
+    },
+    {
+      "name": "n001_gemini336_black",
+      "material": "Gemini336Black",
+      "vertices": {
+        "offset": 1915072,
+        "count": 20493
+      },
+      "normals": {
+        "offset": 1997044,
+        "count": 20493
+      },
+      "indices": {
+        "offset": 2079016,
+        "count": 15030
+      }
+    },
+    {
+      "name": "n001_gemini336_body",
+      "material": "Gemini336SensorBody",
+      "vertices": {
+        "offset": 2139136,
+        "count": 12477
+      },
+      "normals": {
+        "offset": 2189044,
+        "count": 12477
+      },
+      "indices": {
+        "offset": 2238952,
+        "count": 11064
+      }
+    },
+    {
+      "name": "n001_gemini336_bolts",
+      "material": "Gemini336Bolts",
+      "vertices": {
+        "offset": 2283208,
+        "count": 3069
+      },
+      "normals": {
+        "offset": 2295484,
+        "count": 3069
+      },
+      "indices": {
+        "offset": 2307760,
+        "count": 2760
+      }
+    },
+    {
+      "name": "n001_gemini336_dot",
+      "material": "Gemini336Dot",
+      "vertices": {
+        "offset": 2318800,
+        "count": 480
+      },
+      "normals": {
+        "offset": 2320720,
+        "count": 480
+      },
+      "indices": {
+        "offset": 2322640,
+        "count": 336
+      }
+    },
+    {
+      "name": "n001_gemini336_filter",
+      "material": "Gemini336Filter",
+      "vertices": {
+        "offset": 2323984,
+        "count": 396
+      },
+      "normals": {
+        "offset": 2325568,
+        "count": 396
+      },
+      "indices": {
+        "offset": 2327152,
+        "count": 336
+      }
+    },
+    {
+      "name": "n001_gemini336_glass",
+      "material": "Gemini336Glass",
+      "vertices": {
+        "offset": 2328496,
+        "count": 384
+      },
+      "normals": {
+        "offset": 2330032,
+        "count": 384
+      },
+      "indices": {
+        "offset": 2331568,
+        "count": 336
+      }
+    },
+    {
+      "name": "n001_gemini336_projector",
+      "material": "Gemini336Projector",
+      "vertices": {
+        "offset": 2332912,
+        "count": 477
+      },
+      "normals": {
+        "offset": 2334820,
+        "count": 477
+      },
+      "indices": {
+        "offset": 2336728,
+        "count": 336
+      }
+    },
+    {
+      "name": "n001_gemini336_pupil",
+      "material": "Gemini336Pupil",
+      "vertices": {
+        "offset": 2338072,
+        "count": 444
+      },
+      "normals": {
+        "offset": 2339848,
+        "count": 444
+      },
+      "indices": {
+        "offset": 2341624,
+        "count": 336
+      }
+    },
+    {
+      "name": "n001_gemini336_rim",
+      "material": "Gemini336Rim",
+      "vertices": {
+        "offset": 2342968,
+        "count": 576
+      },
+      "normals": {
+        "offset": 2345272,
+        "count": 576
+      },
+      "indices": {
+        "offset": 2347576,
+        "count": 336
+      }
+    },
+    {
+      "name": "n001_gemini336_window",
+      "material": "Gemini336Window",
+      "vertices": {
+        "offset": 2348920,
+        "count": 414
+      },
+      "normals": {
+        "offset": 2350576,
+        "count": 414
+      },
+      "indices": {
+        "offset": 2352232,
+        "count": 408
+      }
+    }
+  ]
+}

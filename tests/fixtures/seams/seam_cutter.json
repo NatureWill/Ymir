@@ -1,0 +1,27 @@
+{
+  "massKg": 1,
+  "friction": [0.3, 0.004, 0.0001],
+  "color": "#3b3f44",
+  "fixed": true,
+  "geoms": [{ "type": "box", "posM": [0, -0.23, 0.1], "halfSizeM": [0.15, 0.01, 0.02] }],
+  "parts": [
+    {
+      "name": "carriage",
+      "massKg": 0.2,
+      "posM": [0, -0.2, 0.1],
+      "geoms": [{ "type": "box", "halfSizeM": [0.01, 0.01, 0.01] }],
+      "joint": { "type": "slide", "axis": [1, 0, 0], "range": [-0.16, 0.16], "damping": 30, "stiffness": 10, "springRef": 0.4 }
+    },
+    {
+      "name": "knife",
+      "parent": "carriage",
+      "massKg": 0.15,
+      "color": "#c8102e",
+      "posM": [0, 0.144, 0],
+      "geoms": [{ "type": "box", "posM": [0, 0, -0.0275], "halfSizeM": [0.003, 0.008, 0.01] }],
+      "joint": { "type": "slide", "axis": [0, 0, 1], "range": [-0.03, 0.02], "damping": 2, "stiffness": 50, "springRef": -0.01 }
+    }
+  ],
+  "sites": [{ "name": "edge", "part": "knife", "posM": [0, 0, -0.0375] }],
+  "blade": { "site": "edge", "radiusM": 0.012 }
+}

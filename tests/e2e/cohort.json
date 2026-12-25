@@ -1,0 +1,18 @@
+{
+  "format": "ymir-e2e-cohort@1",
+  "tolerance": {"lengthM": 0.001, "angleDeg": 2, "ticks": 60},
+  "cases": [
+    {"id": "drop-hold", "task": "../../examples/drop.json", "quick": true, "expect": "settled_after_fall"},
+    {"id": "push-hold", "task": "../../examples/push.json", "quick": true, "expect": "no_supported_robot_contact"},
+    {"id": "push-actions", "task": "../../examples/push.json", "actions": "../../examples/push.actions.json", "quick": true, "expect": "pushed_on_table"},
+    {"id": "push-teacher", "task": "../../examples/push.json", "teacher": true, "quick": true, "expect": "pushed_on_table"},
+    {"id": "stack-teacher", "task": "../../examples/stack.json", "teacher": true, "quick": true, "expect": "stacked_at_rest"},
+    {"id": "stack-actions", "task": "tasks/stack-open-loop.json", "actions": "stack.actions.json", "expect": "stacked_at_rest"},
+    {"id": "stack-three-teacher", "task": "../../examples/stack-three.json", "teacher": true, "expect": "stacked_at_rest"},
+    {"id": "stack-ordered-teacher", "task": "../../examples/stack-ordered.json", "teacher": true, "expect": "stacked_at_rest"},
+    {"id": "stack-turned-3-teacher", "task": "tasks/stack-turned.json", "seed": 3, "teacher": true, "expect": "stacked_at_rest"},
+    {"id": "stack-turned-8-teacher", "task": "tasks/stack-turned.json", "seed": 8, "teacher": true, "expect": "stacked_at_rest"},
+    {"id": "stack-far-teacher", "task": "tasks/stack-far.json", "teacher": true, "expect": "not_stacked"},
+    {"id": "button-settle", "task": "tasks/button.json", "libraries": ["fixtures"], "expect": "settled_after_fall"}
+  ]
+}

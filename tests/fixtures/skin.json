@@ -1,0 +1,14 @@
+{
+  "about": "One case of dual-quaternion skinning, which deform in src/render/skin.ts is checked against. The expected values follow from geometry. Two bones: the first stays at its bind pose, and the second turns a quarter about the vertical line through (1, 0, 0), where it is bound. A vertex of the first bone stays, one of the second turns a quarter about that line, one shared half and half turns an eighth about it, and one on the line stays whatever its weights. A normal turns as its vertex does.",
+  "bind": [[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], [-1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]],
+  "poses": [[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], [1, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 1]],
+  "vertices": [[2, 0, 0], [2, 0, 0], [2, 0, 0], [1, 0, 1]],
+  "normals": [[1, 0, 0], [1, 0, 0], [1, 0, 0], [0, 0, 1]],
+  "influences": [[0, 1, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 1, 0, 0]],
+  "weights": [[1, 0, 0, 0], [1, 0, 0, 0], [0.5, 0.5, 0, 0], [0.25, 0.75, 0, 0]],
+  "faces": [[1, 2, 3], [0, 2, 3]],
+  "expected": {
+    "vertices": [[2, 0, 0], [1, 1, 0], [1.7071067811865475, 0.7071067811865476, 0], [1, 0, 1]],
+    "normals": [[1, 0, 0], [0, 1, 0], [0.7071067811865476, 0.7071067811865476, 0], [0, 0, 1]]
+  }
+}

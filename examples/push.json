@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "push-block",
+  "robot": "rokae-wuji",
+  "scene": "push-block",
+  "prompt": "Bring one hand alongside the blue block and push against its side. Slide it at least five centimeters across the tabletop, keeping it on the surface. Draw your hand back and leave the block at rest.",
+  "success": {
+    "type": "push@1",
+    "minTravelM": 0.05
+  },
+  "episodes": {
+    "seeds": [42]
+  },
+  "horizonTicks": 900
+}

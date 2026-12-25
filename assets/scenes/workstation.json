@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "workstation",
+  "surfaces": [
+    {"name": "table", "topM": 0.5, "centerM": [0.59, 0], "halfSizeM": [0.42, 0.62], "thicknessM": 0.05, "rgba": [0.7, 0.64, 0.54, 1], "friction": [0.7, 0.004, 0.0001]}
+  ],
+  "fixtures": [
+    {"name": "floor", "type": "plane", "posM": [0, 0, 0], "halfSizeM": [5, 5], "rgba": [0.68, 0.72, 0.73, 1]},
+    {"name": "table_leg_0_0", "type": "box", "posM": [0.23, -0.56, 0.225], "halfSizeM": [0.019, 0.019, 0.225], "rgba": [0.28, 0.32, 0.34, 1]},
+    {"name": "table_foot_0_0", "type": "box", "posM": [0.23, -0.56, 0.008], "halfSizeM": [0.025, 0.025, 0.008], "rgba": [0.08, 0.1, 0.11, 1]},
+    {"name": "table_leg_0_1", "type": "box", "posM": [0.23, 0.56, 0.225], "halfSizeM": [0.019, 0.019, 0.225], "rgba": [0.28, 0.32, 0.34, 1]},
+    {"name": "table_foot_0_1", "type": "box", "posM": [0.23, 0.56, 0.008], "halfSizeM": [0.025, 0.025, 0.008], "rgba": [0.08, 0.1, 0.11, 1]},
+    {"name": "table_rail_y_0", "type": "box", "posM": [0.23, 0, 0.429], "halfSizeM": [0.018, 0.56, 0.021], "rgba": [0.28, 0.32, 0.34, 1]},
+    {"name": "table_leg_1_0", "type": "box", "posM": [0.95, -0.56, 0.225], "halfSizeM": [0.019, 0.019, 0.225], "rgba": [0.28, 0.32, 0.34, 1]},
+    {"name": "table_foot_1_0", "type": "box", "posM": [0.95, -0.56, 0.008], "halfSizeM": [0.025, 0.025, 0.008], "rgba": [0.08, 0.1, 0.11, 1]},
+    {"name": "table_leg_1_1", "type": "box", "posM": [0.95, 0.56, 0.225], "halfSizeM": [0.019, 0.019, 0.225], "rgba": [0.28, 0.32, 0.34, 1]},
+    {"name": "table_foot_1_1", "type": "box", "posM": [0.95, 0.56, 0.008], "halfSizeM": [0.025, 0.025, 0.008], "rgba": [0.08, 0.1, 0.11, 1]},
+    {"name": "table_rail_y_1", "type": "box", "posM": [0.95, 0, 0.429], "halfSizeM": [0.018, 0.56, 0.021], "rgba": [0.28, 0.32, 0.34, 1]},
+    {"name": "table_rail_x_0", "type": "box", "posM": [0.59, -0.56, 0.429], "halfSizeM": [0.36, 0.018, 0.021], "rgba": [0.28, 0.32, 0.34, 1]},
+    {"name": "table_rail_x_1", "type": "box", "posM": [0.59, 0.56, 0.429], "halfSizeM": [0.36, 0.018, 0.021], "rgba": [0.28, 0.32, 0.34, 1]}
+  ],
+  "contact": {"timeConstS": 0.0033333333333333335, "dampingRatio": 1}
+}

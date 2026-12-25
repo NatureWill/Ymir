@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="880" viewBox="0 0 1000 880" role="img" aria-labelledby="title description">
+  <title id="title">Ymir episode loop</title>
+  <desc id="description">Implemented timing. Episode.advance repeats five stages for every fixed tick of one six-hundredth of a second: the action source returns joint targets for tick k, the robot's executors admit them, advance the arm and hand trackers, pass the actuator commands to physics and log the issued targets, MuJoCo steps to tick k plus one, physics measures the object pose, speed and contacts, and the scorer observes the measurement while the trace samples every twelve ticks. An episode uses one source of joint targets: hold, file or replay, a privileged teacher built on deterministic ir/motion combinators at 60 Hz, compiled ymir-ir@1 hybrid control graphs on the 600 Hz RT kernel from human Live/Stage teleop, scripts or an agent, or action blocks from Natura1Run. Natura1Run sits outside the tick loop, supporting single-view 448x256 PCHIP and T-Canvas 448x384 Sync or Dual-Phase Async (2.5 Hz) rollouts. The live agent instead lets physics run during inference, observing Head and optional Wrist keyframes, synthesizing JS or ymir-ir@1 programs through the 4-pass compiler, and loading them into the 600 Hz RT kernel unless a critical event triggers abort and returns fresh frames.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 8 4 0 8 1.5 4Z" fill="#454545"/>
+    </marker>
+    <marker id="arrow-natura-1" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 8 4 0 8 1.5 4Z" fill="#2456c9"/>
+    </marker>
+    <marker id="arrow-light" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 8 4 0 8 1.5 4Z" fill="#bdbdbd"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: Geist, "Helvetica Neue", Arial, sans-serif; fill: #222; }
+    .card { fill: white; stroke: #a2a2a2; }
+    .core { fill: #252525; }
+    .chip { fill: #3b3b3b; stroke: #6a6a6a; }
+    .agent { fill: #08685c; }
+    .teleop { fill: #f0f9f6; stroke: #08685c; stroke-width: 1.5; }
+    .natura-1 { fill: #2456c9; }
+    .remote { fill: white; stroke: #2456c9; stroke-width: 1.5; }
+    .title { font-size: 20px; font-weight: 650; }
+    .name { font-size: 17px; font-weight: 650; }
+    .body { font-size: 14px; }
+    .port { font-size: 13.5px; fill: #454545; }
+    .tick { font-size: 12px; fill: #454545; }
+    .kind { font-size: 11.5px; font-weight: 650; letter-spacing: 0.8px; fill: #5a5a5a; }
+    .fn { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13.5px; font-weight: 600; fill: white; }
+    .on-dark { fill: white; }
+    .dim { fill: #d2d2d2; }
+    .blue { fill: #2456c9; }
+    .dot { fill: #454545; }
+    .line { fill: none; stroke: #454545; stroke-width: 1.5; }
+    .wire { fill: none; stroke: #454545; stroke-width: 1.5; marker-end: url(#arrow); }
+    .wire-blue { fill: none; stroke: #2456c9; stroke-width: 1.5; marker-end: url(#arrow-natura-1); }
+    .wire-natura-1 { fill: none; stroke: #2456c9; stroke-width: 1.5; marker-start: url(#arrow-natura-1); marker-end: url(#arrow-natura-1); }
+    .wire-light { fill: none; stroke: #bdbdbd; stroke-width: 1.5; marker-end: url(#arrow-light); }
+    .rows { fill: none; stroke: #8a8a8a; }
+    .hold { fill: #e4e4e4; }
+  </style>
+
+  <rect width="1000" height="880" fill="white"/>
+
+  <text x="16" y="36" class="title">Episode loop</text>
+  <text x="160" y="36" class="port">Every mode uses fixed ticks. The controller determines when new targets enter the loop.</text>
+
+  <g id="tick">
+    <rect x="16" y="56" width="968" height="190" rx="8" class="core"/>
+    <text x="34" y="86" class="name on-dark">Episode.advance</text>
+    <text x="184" y="86" class="port dim">one fixed tick of 1/600 s, identical in Bun and in the Worker</text>
+    <text x="966" y="86" text-anchor="end" class="port dim">repeat while running</text>
+    <path d="M880 117V101H120V116" class="wire-light"/>
+    <rect x="34" y="118" width="172" height="112" rx="4" class="chip"/>
+    <text x="47" y="141" class="kind dim">1 · CONTROL</text>
+    <text x="47" y="166" class="fn">ActionSource.next</text>
+    <text x="47" y="192" class="port dim">Joint targets for</text>
+    <text x="47" y="212" class="port dim">tick k, in radians</text>
+    <path d="M207 174H222" class="wire-light"/>
+    <rect x="224" y="118" width="172" height="112" rx="4" class="chip"/>
+    <text x="237" y="141" class="kind dim">2 · DRIVE</text>
+    <text x="237" y="166" class="fn">Executors.drive</text>
+    <text x="237" y="192" class="port dim">Admit, track targets</text>
+    <text x="237" y="212" class="port dim">Log issued targets</text>
+    <path d="M397 174H412" class="wire-light"/>
+    <rect x="414" y="118" width="172" height="112" rx="4" class="chip"/>
+    <text x="427" y="141" class="kind dim">3 · STEP</text>
+    <text x="427" y="166" class="fn">Physics.step</text>
+    <text x="427" y="192" class="port dim">MuJoCo to tick k + 1</text>
+    <text x="427" y="212" class="port dim">Check the clock</text>
+    <path d="M587 174H602" class="wire-light"/>
+    <rect x="604" y="118" width="172" height="112" rx="4" class="chip"/>
+    <text x="617" y="141" class="kind dim">4 · MEASURE</text>
+    <text x="617" y="166" class="fn">Physics.measure</text>
+    <text x="617" y="192" class="port dim">Object pose and speed</text>
+    <text x="617" y="212" class="port dim">Table, robot contact</text>
+    <path d="M777 174H792" class="wire-light"/>
+    <rect x="794" y="118" width="172" height="112" rx="4" class="chip"/>
+    <text x="807" y="141" class="kind dim">5 · OBSERVE</text>
+    <text x="807" y="166" class="fn">Scorer.observe</text>
+    <text x="807" y="192" class="port dim">Score every tick</text>
+    <text x="807" y="212" class="port dim">Trace every 12 ticks</text>
+  </g>
+
+  <g id="sources">
+    <path d="M120 296V278H690V296M310 278V296M500 278V296" class="line"/>
+    <path d="M120 278V248" class="wire"/>
+    <text x="132" y="264" class="port">one source per run</text>
+    <path d="M880 247V295" class="wire"/>
+    <text x="868" y="264" text-anchor="end" class="port">at the horizon or on export</text>
+    <rect x="34" y="296" width="172" height="70" rx="5" class="card"/>
+    <text x="47" y="324" class="name">joint targets</text>
+    <text x="47" y="348" class="port">Hold · file · replay</text>
+    <rect x="224" y="296" width="172" height="70" rx="5" class="card"/>
+    <text x="237" y="324" class="name">teacher</text>
+    <text x="237" y="348" class="port">ir/motion · 60 Hz</text>
+    <rect x="414" y="296" width="172" height="70" rx="5" class="teleop"/>
+    <text x="427" y="324" class="name agent">teleop · IR</text>
+    <text x="427" y="348" class="port">ymir-ir@1 · 600 Hz RT</text>
+    <rect x="604" y="296" width="172" height="70" rx="5" class="remote"/>
+    <text x="617" y="324" class="name blue">appended</text>
+    <text x="617" y="348" class="port">Natura-1 action blocks</text>
+    <rect x="794" y="296" width="172" height="70" rx="5" class="card"/>
+    <text x="807" y="324" class="name">Result</text>
+    <text x="807" y="348" class="port">Verdict, recording</text>
+  </g>
+
+  <g id="natura-1-block">
+    <path d="M690 431V368" class="wire-blue"/>
+    <text x="702" y="404" class="port">append(commands, until)</text>
+    <text x="16" y="410" class="name blue">Natura1Run</text>
+    <text x="135" y="410" class="port">Nominal timing · request a block, then apply it on schedule</text>
+
+    <text x="16" y="454" class="port">Targets</text>
+    <rect x="96" y="432" width="75" height="34" rx="4" class="hold"/>
+    <text x="133.5" y="453" text-anchor="middle" class="tick">hold 129</text>
+    <rect x="173" y="432.75" width="84" height="32.5" rx="4" class="remote"/>
+    <text x="215" y="453" text-anchor="middle" class="tick">entry move</text>
+    <rect x="259" y="432" width="286" height="34" rx="4" class="natura-1"/>
+    <text x="271" y="454" class="body on-dark">block 0 · 24 rows · 480 ticks</text>
+    <rect x="547" y="432" width="75" height="34" rx="4" class="hold"/>
+    <text x="584.5" y="453" text-anchor="middle" class="tick">hold 129</text>
+    <rect x="624" y="432" width="312" height="34" rx="4" class="natura-1"/>
+    <text x="636" y="454" class="body on-dark">block 1 · 26 rows · 520 ticks</text>
+
+    <text x="16" y="483" class="port">30 Hz rows</text>
+    <path d="M259 474V482M271 474V482M283 474V482M295 474V482M307 474V482M319 474V482M331 474V482M343 474V482M355 474V482M367 474V482M379 474V482M391 474V482M403 474V482M415 474V482M427 474V482M439 474V482M451 474V482M463 474V482M475 474V482M487 474V482M499 474V482M511 474V482M523 474V482M535 474V482M547 474V482M624 474V482M636 474V482M648 474V482M660 474V482M672 474V482M684 474V482M696 474V482M708 474V482M720 474V482M732 474V482M744 474V482M756 474V482M768 474V482M780 474V482M792 474V482M804 474V482M816 474V482M828 474V482M840 474V482M852 474V482M864 474V482M876 474V482M888 474V482M900 474V482M912 474V482M924 474V482M936 474V482" class="rows"/>
+
+    <text x="16" y="520" class="port">head_rgb</text>
+    <text x="96" y="502" text-anchor="middle" class="tick">0</text>
+    <text x="331" y="502" text-anchor="middle" class="tick">s + 120</text>
+    <text x="403" y="502" text-anchor="middle" class="tick">s + 240</text>
+    <text x="475" y="502" text-anchor="middle" class="tick">s + 360</text>
+    <text x="547" y="502" text-anchor="middle" class="tick">s + 480</text>
+    <text x="720" y="502" text-anchor="middle" class="tick">s + 769</text>
+    <text x="792" y="502" text-anchor="middle" class="tick">s + 889</text>
+    <text x="864" y="502" text-anchor="middle" class="tick">s + 1009</text>
+    <text x="936" y="502" text-anchor="middle" class="tick">s + 1129</text>
+    <path d="M331 516H547M720 516H936" class="line"/>
+    <circle cx="96" cy="516" r="5" class="dot"/>
+    <circle cx="331" cy="516" r="5" class="dot"/>
+    <circle cx="403" cy="516" r="5" class="dot"/>
+    <circle cx="475" cy="516" r="5" class="dot"/>
+    <circle cx="547" cy="516" r="5" class="dot"/>
+    <circle cx="720" cy="516" r="5" class="dot"/>
+    <circle cx="792" cy="516" r="5" class="dot"/>
+    <circle cx="864" cy="516" r="5" class="dot"/>
+    <circle cx="936" cy="516" r="5" class="dot"/>
+
+    <path d="M96 524V589" class="wire-natura-1"/>
+    <text x="108" y="552" class="port">1 JPEG, prompt, anchor state</text>
+    <text x="108" y="570" class="port">8 × 81 action back</text>
+    <path d="M547 524V589" class="wire-natura-1"/>
+    <text x="559" y="552" class="port">4 JPEGs, history_action</text>
+    <text x="559" y="570" class="port">8 × 81 action back</text>
+    <path d="M936 524V589" class="wire-natura-1"/>
+    <text x="924" y="561" text-anchor="end" class="port">next request</text>
+
+    <rect x="96" y="590" width="840" height="40" rx="5" class="remote"/>
+    <text x="110" y="616" class="name blue">Natura-1 model</text>
+    <text x="922" y="615" text-anchor="end" class="port">A reply applies on schedule in simulation ticks, independent of wall-clock latency</text>
+    <text x="96" y="656" class="port">Ticks run at 600 Hz (30 Hz rows = 20 ticks). T-Canvas 448×384 checkpoints also support zero-wait Sync and 2.5 Hz Dual-Phase Async.</text>
+  </g>
+
+  <g id="live-agent">
+    <path d="M16 679H984" class="rows"/>
+    <text x="16" y="711" class="name agent">Live agent</text>
+    <text x="113" y="711" class="port">The simulation keeps stepping while the model decides. The interval between calls varies.</text>
+    <rect x="16" y="730" width="244" height="96" rx="5" class="teleop"/>
+    <text x="32" y="756" class="name agent">Observe</text>
+    <text x="32" y="782" class="body">Head + Wrist keyframes &amp; ticks</text>
+    <text x="32" y="804" class="body">Telemetry, contacts &amp; events</text>
+    <path d="M261 778H291" class="wire"/>
+    <rect x="292" y="730" width="292" height="96" rx="5" class="card"/>
+    <text x="308" y="756" class="name">Infer &amp; compile</text>
+    <text x="308" y="782" class="body">JS/IR synthesis · 4-pass compile.</text>
+    <text x="308" y="804" class="body">600 Hz kernel drives hands; tracks traps.</text>
+    <path d="M585 778H615" class="wire"/>
+    <rect x="616" y="730" width="368" height="96" rx="5" class="teleop"/>
+    <text x="632" y="756" class="name agent">Check for critical events</text>
+    <text x="632" y="782" class="body">Continue · load ymir-ir@1 into 600 Hz kernel.</text>
+    <text x="632" y="804" class="body">Abort · skip stale exec, return fresh frames.</text>
+    <path d="M800 827V852H138V828" class="wire"/>
+    <rect x="256" y="838" width="426" height="28" fill="white"/>
+    <text x="469" y="857" text-anchor="middle" class="port">Tool result with keyframes, trap trace, events &amp; task status</text>
+  </g>
+</svg>

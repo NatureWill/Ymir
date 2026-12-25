@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "push-block",
+  "extends": "workstation",
+  "objects": [
+    {"name": "blue_block", "positionM": [0.55, 0.17, 0.525]}
+  ]
+}

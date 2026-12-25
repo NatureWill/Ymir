@@ -1,0 +1,42 @@
+{
+  "format": "ymir-actions@1",
+  "kind": "joint",
+  "commands": [
+    {
+      "tick": 60,
+      "targets": {
+        "left_joint1": 1.529,
+        "left_joint2": 1.588,
+        "left_joint3": -1.542,
+        "left_joint4": 1.385,
+        "left_joint5": -0.01,
+        "left_joint6": -0.085,
+        "left_joint7": -0.02
+      }
+    },
+    {
+      "tick": 300,
+      "targets": {
+        "left_joint1": 1.48,
+        "left_joint2": 1.682,
+        "left_joint3": -1.435,
+        "left_joint4": 1.321,
+        "left_joint5": -0.017,
+        "left_joint6": -0.092,
+        "left_joint7": -0.078
+      }
+    },
+    {
+      "tick": 600,
+      "targets": {
+        "left_joint1": 1.5707963267948966,
+        "left_joint2": 1.5707963267948966,
+        "left_joint3": -1.5707963267948966,
+        "left_joint4": 1.5707963267948966,
+        "left_joint5": 0,
+        "left_joint6": 0,
+        "left_joint7": 0
+      }
+    }
+  ]
+}

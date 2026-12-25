@@ -1,0 +1,25 @@
+{
+  "format": "ymir-teleop@1",
+  "steps": [
+    {
+      "tick": 60,
+      "action": { "type": "move", "side": "left", "center": [0.5, 0.16, 0.68], "motion": "arc" }
+    },
+    {
+      "tick": 1500,
+      "action": {
+        "type": "nudge",
+        "side": "left",
+        "profile": "slow",
+        "frame": "table",
+        "deltaM": [-0.002, 0.039, 0.01],
+        "wrist": { "pivot": "grip", "bendDeg": 12, "swayDeg": -13 },
+        "fingers": [
+          { "digits": ["index"], "curlDelta": -0.1 },
+          { "digits": ["middle"], "tipDeg": 6 }
+        ],
+        "timeoutS": 4
+      }
+    }
+  ]
+}

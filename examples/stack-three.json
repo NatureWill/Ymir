@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "stack-three-blocks",
+  "robot": "rokae-wuji",
+  "scene": {
+    "extends": "workstation",
+    "objects": [
+      {"name": "blue_block", "positionM": [0.52, 0, 0.525]},
+      {"name": "red_block", "positionM": [0.52, -0.16, 0.525]},
+      {"name": "green_block", "positionM": [0.52, 0.16, 0.525]}
+    ]
+  },
+  "prompt": "Build one tower using the blue, red and green blocks. Leave any one block on the table as the base. Center a second block on it and release it, then place the remaining block on top. Move your hands clear and leave the tower standing.",
+  "success": {
+    "type": "stack@1",
+    "anytime": true
+  },
+  "episodes": {
+    "seeds": [42]
+  },
+  "horizonTicks": 18000
+}
