@@ -21,7 +21,7 @@ afterAll(() => world?.close());
 
 // Ten simulated seconds, enough for a three-block tower and the return home.
 const horizonTicks = 6000;
-const pads = /^[lr]_(thumb|index_finger|middle_finger)_distal_collision_0$/;
+const pads = /^[lr]_(thumb|index_finger|middle_finger)_(distal|tip_sensor_frame)_collision_\d+$/;
 
 test(
   'the stack teacher builds each example tower with thumb, index and middle pads',

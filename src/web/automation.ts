@@ -28,9 +28,6 @@ export interface WorkbenchAPI {
   recording: (trace?: Natura1Trace, options?: { partial?: boolean; asActions?: boolean }) => Promise<Recording>;
   orbitCapture: WorkcellView['orbitCapture'];
   renderPosesPng: WorkcellView['renderPosesPng'];
-  // Dresses the orbit view in the decorative housing, which is off when the page opens. It resolves once the housing
-  // has loaded, so a capture taken after it shows it.
-  housing: (on: boolean) => Promise<void>;
   capture: (
     mode: ViewMode,
     pose?: { eye: Vec3; lookAt: Vec3 },

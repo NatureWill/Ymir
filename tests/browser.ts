@@ -369,18 +369,6 @@ const results = await inWorkbench(async (page) => {
   assert.equal(front.projection.renderer, 'ymir-orbit@1');
   assert.notEqual(front.png, original.png);
   await Bun.write(join(out, 'hardware-workcell.png'), Buffer.from(front.png.split(',')[1], 'base64'));
-  // The decorative housing is no part of the robot. It is off until turned on, dresses the orbit view alone and
-  // leaves the sensor frame as it is.
-  assert.equal(await page.locator('#housing').getAttribute('aria-pressed'), 'false');
-  await page.locator('#housing').click();
-  assert.equal(await page.evaluate(() => localStorage.getItem('ymir-housing')), 'on');
-  const dressed = await fromFront();
-  assert.notEqual(dressed.png, front.png, 'Housing missing from the operator view');
-  await Bun.write(join(out, 'dressed-workcell.png'), Buffer.from(dressed.png.split(',')[1], 'base64'));
-  const restoredHead = await page.evaluate(() => window.ymir!.capture('head'));
-  assert.equal(restoredHead.png, original.png, 'Exterior or its shadow leaked into the sensor capture');
-  await page.locator('#housing').click();
-  assert.equal((await fromFront()).png, front.png, 'Housing did not leave the operator view');
   await page.screenshot({ path: join(out, 'head-view.png') });
   await page.locator('#orbit').click();
   await page.locator('#fit').click();

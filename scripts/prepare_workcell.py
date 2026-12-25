@@ -38,7 +38,7 @@ ROBOT = ROOT / "assets/robot.json"
 NOTICES = ROOT / "assets/hardware/notices"
 # The frozen Natura-1 training geometry, a controller asset.
 NATURA1_TRAINING = ROOT / "assets/controllers/natura-1-training.json"
-NATURA1_TRAINING_SHA256 = "b79a578beccccae0a23616c5a479b236d5856d700e904efc08f73900d4244d7e"
+NATURA1_TRAINING_SHA256 = "28e636f878122eb15fccadd2f7e3feac51ec11982047a8d8c644a6b1c0f69f04"
 # The free objects a task can place, one file each. Objects a task omits wait out of the scene.
 CATALOG = ROOT / "assets/objects"
 OBJECT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -286,7 +286,28 @@ def read_robot(path=ROBOT):
                 "stiffnessNmPerRad": positive,
                 "mitKp": positive,
                 "mitKd": positive,
-                "armatureKgM2": positive,
+            },
+            "losses": {
+                "source": text,
+                "joints": (
+                    lambda v: (
+                        isinstance(v, dict)
+                        and len(v) == 40
+                        and all(
+                            isinstance(k, str)
+                            and re.fullmatch(r"[lr]_(thumb|index_finger|middle_finger|ring_finger|pinky)_[a-z_]+", k)
+                            and isinstance(loss, dict)
+                            and set(loss) == {"dampingNmSPerRad", "frictionlossNm", "armatureKgM2"}
+                            and numbers([loss["dampingNmSPerRad"]], 1)
+                            and loss["dampingNmSPerRad"] >= 0
+                            and numbers([loss["frictionlossNm"]], 1)
+                            and loss["frictionlossNm"] >= 0
+                            and positive[0](loss["armatureKgM2"])
+                            for k, loss in v.items()
+                        )
+                    ),
+                    "40 per-joint hand loss records with non-negative dampingNmSPerRad/frictionlossNm and positive armatureKgM2",
+                ),
             },
             "tracker": {
                 "source": text,
@@ -309,15 +330,16 @@ def read_robot(path=ROBOT):
                 and bool(v)
                 and all(
                     isinstance(kind, dict)
-                    and {"roughness", "metallic"} <= set(kind) <= {"color", "roughness", "metallic", "normalMap"}
+                    and {"roughness", "metallic"} <= set(kind) <= {"color", "roughness", "metallic", "map", "normalMap"}
                     and unit[0](kind["roughness"])
                     and unit[0](kind["metallic"])
                     and ("color" not in kind or (isinstance(kind["color"], str) and re.fullmatch("#[0-9a-f]{6}", kind["color"])))
+                    and text[0](kind.get("map", "none"))
                     and text[0](kind.get("normalMap", "none"))
                     for kind in v.values()
                 )
             ),
-            "named finishes, each a roughness and a metallic from 0 to 1, an optional #rrggbb color and an optional normalMap",
+            "named finishes, each a roughness and a metallic from 0 to 1, an optional #rrggbb color and optional map/normalMap",
         ),
         "parts": (
             lambda v: isinstance(v, list)
@@ -339,8 +361,9 @@ def read_robot(path=ROBOT):
         if kind not in robot["finishes"]["kinds"]:
             raise ValueError(f"Invalid finishes.parts in {path.name}: {pattern} names an unknown finish {kind}")
     for name, kind in robot["finishes"]["kinds"].items():
-        if "normalMap" in kind and kind["normalMap"] not in robot["drawn"]["maps"]:
-            raise ValueError(f"Invalid finishes.kinds in {path.name}: {name} names an unknown map {kind['normalMap']}")
+        for field in ("map", "normalMap"):
+            if field in kind and kind[field] not in robot["drawn"]["maps"]:
+                raise ValueError(f"Invalid finishes.kinds in {path.name}: {name} names an unknown map {kind[field]}")
     return robot
 
 
@@ -1909,45 +1932,57 @@ def object_bounds(model, name, turn=np.eye(3)):
     return [low.tolist(), high.tolist()]
 
 
-def prepare_stl(content, reference):
-    """One binary STL as a drawn mesh of fewer triangles and as the convex hull that collides."""
+def collision_vertices(content, suffix, reference):
+    """Vertex coordinates of a binary STL or Wavefront OBJ collision mesh."""
+    if suffix == ".obj":
+        points = [
+            [float(x) for x in line.split()[1:4]]
+            for line in content.decode("utf-8").splitlines()
+            if line.startswith("v ")
+        ]
+        if not points:
+            raise ValueError(f"Expected OBJ vertices: {reference}")
+        return np.unique(np.asarray(points, dtype=np.float64), axis=0)
     (count,) = struct.unpack_from("<I", content, 80)
     if len(content) != 84 + count * STL_FACE.itemsize:
         raise ValueError(f"Expected binary STL: {reference}")
     records = np.frombuffer(content, dtype=STL_FACE, offset=84)
-    vertices, indices = np.unique(
-        records["vertices"].reshape(-1, 3), axis=0, return_inverse=True
-    )
-    faces = indices.reshape(-1, 3).astype(np.int32)
-    points = vertices.astype(np.float64)
-    target = min(6500, max(450, int(len(faces) * 0.16)))
-    if len(faces) > target:
-        visual_points, visual_faces = fast_simplification.simplify(
-            points, faces, target_count=target
-        )
-    else:
-        visual_points, visual_faces = points, faces
-    _, hull_faces = convex_hull(points)
-    return encode_stl(visual_points, visual_faces), encode_stl(points, hull_faces)
+    return np.unique(records["vertices"].reshape(-1, 3), axis=0).astype(np.float64)
+
+
+def prepare_collision_mesh(content, suffix, reference):
+    """Any collision mesh compressed to the binary STL of its convex hull."""
+    vertices = collision_vertices(content, suffix, reference)
+    hull, hull_faces = convex_hull(vertices)
+    # Reindex to hull vertices only so unused interior points are dropped.
+    remap = np.full(len(vertices), -1, dtype=np.int32)
+    remap[hull.vertices] = np.arange(len(hull.vertices), dtype=np.int32)
+    return encode_stl(vertices[hull.vertices], remap[hull_faces])
 
 
 def prepare_meshes(source, assembly, urdf):
     assets, originals = {}, {}
-    names = {}
-    for reference in sorted({m.attrib["filename"] for m in source.findall(".//mesh")}):
-        path = (urdf.parent / reference).resolve()
-        if not path.is_relative_to(assembly / "assets"):
-            raise ValueError(f"External mesh {reference}")
-        relative = path.relative_to(assembly).as_posix()
-        # MuJoCo's VFS keys are flat. The two wrists have seven matching basenames.
-        name = sha256(relative.encode()).hexdigest()[:16] + "_" + path.name
-        names[reference] = name
-        content = path.read_bytes()
-        originals[relative] = sha256(content).hexdigest()
-        assets["visual_" + name], assets["collision_" + name] = prepare_stl(content, reference)
     for role in ("collision", "visual"):
+        refs = sorted({m.attrib["filename"] for m in source.findall(f".//{role}/geometry/mesh")})
+        names = {}
+        for reference in refs:
+            path = (urdf.parent / reference).resolve()
+            if not path.is_relative_to(assembly / "meshes"):
+                raise ValueError(f"External mesh {reference}")
+            relative = path.relative_to(assembly).as_posix()
+            content = path.read_bytes()
+            originals[relative] = sha256(content).hexdigest()
+            # MuJoCo's VFS keys are flat. Prefix with a path digest so matching basenames never collide.
+            digest = sha256(relative.encode()).hexdigest()[:16]
+            if role == "collision":
+                name = f"collision_{digest}_{path.stem}.stl"
+                assets[name] = prepare_collision_mesh(content, path.suffix.lower(), reference)
+            else:
+                name = f"visual_{digest}_{path.name}"
+                assets[name] = content
+            names[reference] = name
         for mesh in source.findall(f".//{role}/geometry/mesh"):
-            mesh.set("filename", role + "_" + names[mesh.attrib["filename"]])
+            mesh.set("filename", names[mesh.attrib["filename"]])
     return assets, originals
 
 
@@ -1960,7 +1995,7 @@ def check_frames(source, model, joints):
     names = [
         b.attrib["name"]
         for b in source.findall("link")
-        if b.attrib["name"].endswith(("_tip", "_link7", "_wrist"))
+        if b.attrib["name"].endswith(("_tip", "_tip_sensor_frame", "_l7", "_flange", "_wrist"))
         or b.attrib["name"] == OPTICAL
     ]
     poses = [
@@ -2027,10 +2062,12 @@ def set_arm_damping(model, actuators, joints, ratio):
         element.set("kv", f"{damping:.6g}")
 
 
-# The contact type of the robot's collision geoms, which meet objects and the table and not each other, and the
-# types that the geoms of each hand add so that the two hands meet: a hand is what the last joint of its arm moves.
+# The contact type of the robot's collision geoms, which meet objects and the table and not each other, the
+# types that the geoms of each hand add so that the two hands meet, and the torso/enclosure bit that moving
+# arms, wrists and hands collide against.
 ROBOT_CONTACT = 2
 HAND_CONTACT = {"left": 1 << 12, "right": 1 << 13}
+TORSO_CONTACT = 1 << 14
 
 
 def hands_meet(robot):
@@ -2052,6 +2089,33 @@ def hands_meet(robot):
                         geom.set("conaffinity", str(1 | HAND_CONTACT[other]))
     if found != set(HAND_CONTACT):
         raise ValueError(f"Expected the last joint of both arms, found {sorted(found)}")
+
+
+def torso_meets_arms(robot):
+    """Lets moving arm, wrist and hand collision geoms collide with the fixed stand, head camera and four-piece
+    torso/head enclosure hulls without introducing intra-arm or shoulder-base self-collision."""
+    moving = set()
+    for body in robot.find("worldbody").iter("body"):
+        if any(re.fullmatch(r"(left|right)_joint1", j.get("name", "")) for j in body.findall("joint")):
+            for below in body.iter("body"):
+                moving.add(below)
+    torso_bodies = {"torso_link", "head_camera_bracket_link", "head_camera_link"}
+    found_torso = set()
+    if not moving:
+        raise ValueError("Expected moving arm subtrees below left_joint1 and right_joint1")
+    for body in robot.find("worldbody").iter("body"):
+        bname = body.get("name", "")
+        for geom in body.findall("geom"):
+            contype = int(geom.get("contype", "0"))
+            if not (contype & ROBOT_CONTACT):
+                continue
+            if body in moving:
+                geom.set("conaffinity", str(int(geom.get("conaffinity", "0")) | TORSO_CONTACT))
+            elif bname in torso_bodies:
+                found_torso.add(bname)
+                geom.set("contype", str(contype | TORSO_CONTACT))
+    if "torso_link" not in found_torso:
+        raise ValueError("Expected collision geoms on torso_link")
 
 
 def finger_contact(body, geom):
@@ -2108,16 +2172,23 @@ def arm_tracker(arm, joints):
 def robot_mjcf(assembly, mount_height):
     """Convert an assembly's URDF to the robot's MJCF tree with named geoms, its prepared meshes and
     the digests of their source files."""
-    urdf = assembly / "urdf/dex_rokae_wuji_v2_head.urdf"
+    urdf = assembly / "n001_fixed.urdf"
     source = ET.parse(urdf).getroot()
     mount = source.find("joint[@name='floor_to_world']")
     if (
         mount is None
         or mount.find("parent").get("link") != "base_footprint"
-        or mount.find("child").get("link") != "world"
+        or mount.find("child").get("link") not in ("world", "stand_world")
     ):
         raise ValueError("Missing floor-to-platform installation joint")
     mount.find("origin").set("xyz", f"0 0 {mount_height}")
+    arm_joint_map = {
+        **{f"armL_j{i}": f"left_joint{i}" for i in range(1, 8)},
+        **{f"armR_j{i}": f"right_joint{i}" for i in range(1, 8)},
+    }
+    for joint in source.findall("joint"):
+        if joint.get("name") in arm_joint_map:
+            joint.set("name", arm_joint_map[joint.get("name")])
     # Visuals and collisions can share a CAD part name in URDF. MuJoCo uses a single namespace.
     for link in source.findall("link"):
         for role in ("visual", "collision"):
@@ -2125,11 +2196,12 @@ def robot_mjcf(assembly, mount_height):
                 geom.set("name", f"{link.get('name')}_{role}_{i}")
     for element in source.iter():
         for key in ("link", "name"):
-            if element.get(key) == "world":
+            if element.get(key) in ("world", "stand_world"):
                 element.set(key, "platform_world")
     ET.SubElement(
         ET.SubElement(source, "mujoco"),
         "compiler",
+        inertiafromgeom="false",
         fusestatic="false",
         discardvisual="false",
     )
@@ -2139,18 +2211,27 @@ def robot_mjcf(assembly, mount_height):
     )
     robot = ET.fromstring(spec.to_xml())
     robot.set("model", "ymir_rokae_wuji_5")
+    robot.find("compiler").attrib.pop("inertiafromgeom", None)
     robot.find("compiler").set("meshdir", "meshes")
     robot.find("compiler").set("texturedir", "meshes")
+    size_el = robot.find("size")
+    if size_el is None:
+        size_el = ET.Element("size")
+        robot.insert(1, size_el)
+    size_el.set("memory", "32M")
     for mesh in robot.findall("asset/mesh"):
         mesh.set("file", Path(mesh.attrib["file"]).name)
     for body in robot.find("worldbody").iter("body"):
         body.set("gravcomp", "1")
+        bname = body.attrib["name"]
         for i, geom in enumerate(body.findall("geom")):
             collision = geom.get("contype") != "0"
-            geom.set(
-                "name",
-                f"{body.attrib['name']}_{'collision' if collision else 'visual'}_{i}",
-            )
+            gname = f"{bname}_{'collision' if collision else 'visual'}_{i}"
+            if not collision and bname in ("torso_link", "head_camera_link") and geom.get("mesh"):
+                stem = re.sub(r"^visual_[0-9a-f]{16}_", "", geom.attrib["mesh"])
+                gname = f"{gname}_{stem}"
+            geom.set("name", gname)
+            geom.set("mass", "0")
             if collision:
                 # Torsional friction, as a soft pad has: two pads then hold an object against turning about the
                 # line between them.
@@ -2159,6 +2240,7 @@ def robot_mjcf(assembly, mount_height):
                 )
                 finger_contact(body, geom)
     hands_meet(robot)
+    torso_meets_arms(robot)
     return source, robot, assets, meshes, urdf
 
 
@@ -2220,7 +2302,8 @@ def part_finishes(model, finishes, scene, placed=None):
             **({"color": [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]} if color else {}),
             "roughness": kind["roughness"],
             "metallic": kind["metallic"],
-            # The image a surface's small relief is drawn from, by its position among the package's maps.
+            # Optional base-color image and small-relief normal map, each by position among the package's maps.
+            **({"map": maps.index(kind["map"])} if "map" in kind else {}),
             **({"normalMap": maps.index(kind["normalMap"])} if "normalMap" in kind else {}),
         }
 
@@ -2386,9 +2469,16 @@ def split_visuals(model, robot, assets, objects, finishes, placed=None):
             model.mesh_face[face : face + faces].astype("<u4"),
             model.mesh_facenormal[face : face + faces].astype("<u4"),
         ]
-        entries.append(
-            {"vertices": len(vertices), "normals": len(normals), "faces": int(faces)}
-        )
+        entry = {"vertices": len(vertices), "normals": len(normals), "faces": int(faces)}
+        tex = int(model.mesh_texcoordadr[mesh])
+        if tex >= 0:
+            texcoords = model.mesh_texcoord[tex : tex + model.mesh_texcoordnum[mesh]]
+            parts += [
+                texcoords.astype("<f4"),
+                model.mesh_facetexcoord[face : face + faces].astype("<u4"),
+            ]
+            entry["texcoords"] = len(texcoords)
+        entries.append(entry)
     added, skins = [], []
     for name, part in placed["parts"].items() if placed else ():
         # One normal per vertex.
@@ -2863,8 +2953,15 @@ def actuate(source, world, actuators, robot_config):
             servo = robot_config["arm" if arm else "hand"]["servo"]
             stiffness = servo["stiffnessNmPerRad"]
             hinge = world.find(f'.//joint[@name="{name}"]')
-            hinge.set("armature", str(servo["armatureKgM2"]))
-            if not arm:
+            if arm:
+                hinge.set("armature", str(servo["armatureKgM2"]))
+            else:
+                loss = robot_config["hand"]["losses"]["joints"].get(name)
+                if loss is None:
+                    raise ValueError(f"Missing hand joint loss parameters for {name}")
+                hinge.set("armature", str(loss["armatureKgM2"]))
+                hinge.set("damping", str(loss["dampingNmSPerRad"]))
+                hinge.set("frictionloss", str(loss["frictionlossNm"]))
                 hinge.set("actuatorfrcrange", f"{-effort} {effort}")
             # Arm damping follows from the compiled inertia below.
             ET.SubElement(

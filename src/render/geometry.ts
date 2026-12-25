@@ -37,6 +37,8 @@ export interface Texture {
   pixels: Uint8Array<ArrayBuffer>;
   // Set for an image of numbers, such as a normal map, which is read as it is. Any other image is sRGB color.
   linear?: boolean;
+  // Set when edge pixels should extend outside [0, 1] instead of tiling, as for a decal or wordmark.
+  clamp?: boolean;
 }
 // A mesh of the robot that bends with its links, such as a glove. A frame gives the pose of each bone, and the mesh
 // follows them by dual-quaternion skinning: see deform in ./skin.

@@ -30,14 +30,15 @@ function surface(s: Pick<Shape, 'name' | 'color' | 'finish' | 'texture' | 'norma
   // channel points up the image, so along falling coordinates.
   const relief =
     s.normalMap === undefined ? {} : { normalMap: maps.get(s.normalMap), normalScale: new T.Vector2(1, -1) };
+  const color = new T.Color().setRGB(s.color[0], s.color[1], s.color[2], T.SRGBColorSpace);
   if (s.texture !== undefined)
     return new T.MeshStandardMaterial({
+      ...(!object ? { color } : {}),
       map: maps.get(s.texture),
       metalness: s.finish?.metallic ?? 0.05,
       roughness: s.finish?.roughness ?? 0.6,
       ...relief,
     });
-  const color = new T.Color().setRGB(s.color[0], s.color[1], s.color[2], T.SRGBColorSpace);
   let metalness = 0.14,
     roughness = 0.47;
   if (s.finish) {
@@ -76,11 +77,11 @@ export function textureMaps(geometry: Geometry) {
   for (const t of geometry.textures) {
     const map = new T.DataTexture(t.pixels, t.width, t.height, T.RGBAFormat);
     map.colorSpace = t.linear ? T.NoColorSpace : T.SRGBColorSpace;
-    map.wrapS = map.wrapT = T.RepeatWrapping;
+    map.wrapS = map.wrapT = t.clamp ? T.ClampToEdgeWrapping : T.RepeatWrapping;
     map.magFilter = T.LinearFilter;
     map.minFilter = T.LinearMipmapLinearFilter;
     map.generateMipmaps = true;
-    map.anisotropy = 4;
+    map.anisotropy = t.clamp ? 8 : 4;
     map.needsUpdate = true;
     maps.set(t.id, map);
   }

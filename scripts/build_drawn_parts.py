@@ -40,7 +40,7 @@ from scipy.spatial import cKDTree
 import prepare_workcell
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_URDF_ZIP = ROOT / "assets/hardware/dex-rokae-wuji-urdf-20261124.zip"
+DEFAULT_URDF_ZIP = ROOT / "assets/hardware" / prepare_workcell.read_workcell()["archive"]
 DEFAULT_OUT = ROOT / "assets/hardware/rokae-wuji-drawn.npz"
 
 PITCH = 0.001  # 1.0 mm voxel pitch
@@ -62,18 +62,23 @@ BONE_COVERS = {
     ],
     "thumb_proximal": ["thumb_palm_cover"],
     "thumb_middle": ["thumb_middle_cover"],
+    "thumb_distal": ["thumb_tip_sensor_frame"],
     "index_finger_proximal": ["index_palm_cover"],
     "index_finger_proximal_abd": ["index_finger_proximal_abd_cover"],
     "index_finger_middle": ["index_finger_middle_cover"],
+    "index_finger_distal": ["index_finger_tip_sensor_frame"],
     "middle_finger_proximal": ["middle_palm_cover"],
     "middle_finger_proximal_abd": ["middle_finger_proximal_abd_cover"],
     "middle_finger_middle": ["middle_finger_middle_cover"],
+    "middle_finger_distal": ["middle_finger_tip_sensor_frame"],
     "ring_finger_proximal": ["ring_palm_cover"],
     "ring_finger_proximal_abd": ["ring_finger_proximal_abd_cover"],
     "ring_finger_middle": ["ring_finger_middle_cover"],
+    "ring_finger_distal": ["ring_finger_tip_sensor_frame"],
     "pinky_proximal": ["pinky_proximal_cover"],
     "pinky_proximal_abd": ["pinky_proximal_abd_cover"],
     "pinky_middle": ["pinky_middle_cover"],
+    "pinky_distal": ["pinky_tip_sensor_frame"],
 }
 
 FINGER_CHAINS = [
@@ -115,7 +120,7 @@ BIND_POSE_DEG = {
     "pinky_mcp_abd": 12.0,
 }
 # The cap that closes link 6 of each arm, a disc on the link's x axis in the link's frame [m].
-LINK6 = {"left": "AR5-5_08L-W4C6C11_link6", "right": "AR5-5_08R-W4C1C9-ZY2_link6"}
+LINK6 = {"left": "armL_l6", "right": "armR_l6"}
 CAP_CENTER_X_M, CAP_RADIUS_M, CAP_HALF_THICKNESS_M = 0.0559, 0.0186, 0.0009
 
 
@@ -147,6 +152,24 @@ def _read_stl_tris(data: bytes) -> tuple[np.ndarray, np.ndarray]:
     verts = arr["v"].reshape(-1, 3).astype(np.float64)
     faces = np.arange(len(verts), dtype=np.int32).reshape(-1, 3)
     return verts, faces
+
+
+def _read_obj_tris(data: bytes) -> tuple[np.ndarray, np.ndarray]:
+    verts, faces = [], []
+    for line in data.decode("utf-8").splitlines():
+        if line.startswith("v "):
+            verts.append([float(x) for x in line.split()[1:4]])
+        elif line.startswith("f "):
+            idx = [int(tok.split("/")[0]) - 1 for tok in line.split()[1:]]
+            for k in range(1, len(idx) - 1):
+                faces.append([idx[0], idx[k], idx[k + 1]])
+    return np.asarray(verts, dtype=np.float64), np.asarray(faces, dtype=np.int32)
+
+
+def _read_mesh_tris(filename: str, data: bytes) -> tuple[np.ndarray, np.ndarray]:
+    if filename.lower().endswith(".obj"):
+        return _read_obj_tris(data)
+    return _read_stl_tris(data)
 
 
 def _geom_T(d, gid: int) -> np.ndarray:
@@ -271,9 +294,9 @@ def _compile_robot(urdf_zip: Path):
     height = prepare_workcell.read_workcell()["stations"]["nominal"]["mountHeightM"]
     with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(urdf_zip) as archive:
         archive.extractall(directory)
-        urdf = next(n for n in archive.namelist() if n.endswith("urdf/dex_rokae_wuji_v2_head.urdf"))
+        urdf = next(n for n in archive.namelist() if n.endswith("/n001_fixed.urdf"))
         # The build compares resolved paths, and the temporary directory may lie behind a link.
-        assembly = (Path(directory) / urdf).resolve().parents[1]
+        assembly = (Path(directory) / urdf).resolve().parent
         _, robot, assets, _, _ = prepare_workcell.robot_mjcf(assembly, height)
     return mujoco.MjModel.from_xml_string(ET.tostring(robot, encoding="unicode"), {f"meshes/{n}": v for n, v in assets.items()})
 
@@ -288,7 +311,7 @@ def _extract_bind_mold(m, urdf_zip: Path) -> dict[str, dict]:
 
     molds: dict[str, dict] = {}
     with zipfile.ZipFile(urdf_zip) as zf:
-        urdf_member = next(n for n in zf.namelist() if n.endswith("dex_rokae_wuji_v2_head.urdf"))
+        urdf_member = next(n for n in zf.namelist() if n.endswith("/n001_fixed.urdf"))
         urdf_dir = posixpath.dirname(urdf_member)
         urdf_root = ET.fromstring(zf.read(urdf_member))
         urdf_links = {lk.attrib["name"]: lk for lk in urdf_root.findall("link")}
@@ -297,12 +320,12 @@ def _extract_bind_mold(m, urdf_zip: Path) -> dict[str, dict]:
         def get_urdf_visual(link_name: str):
             if link_name not in cache:
                 lk = urdf_links[link_name]
-                v = lk.find("visual")
+                v = next(el for el in lk.findall("visual") if el.find(".//mesh") is not None)
                 mel = v.find(".//mesh")
                 sc = np.array([float(x) for x in mel.attrib.get("scale", "1 1 1").split()], dtype=np.float64)
                 vT = _parse_origin(v.find("origin"))
                 fn = posixpath.normpath(posixpath.join(urdf_dir, mel.attrib["filename"]))
-                verts, faces = _read_stl_tris(zf.read(fn))
+                verts, faces = _read_mesh_tris(fn, zf.read(fn))
                 cache[link_name] = (verts * sc, faces, vT)
             return cache[link_name]
 
@@ -325,7 +348,11 @@ def _extract_bind_mold(m, urdf_zip: Path) -> dict[str, dict]:
             th_v, _, th_vT = get_urdf_visual(f"{pfx}thenar_cover")
             M_th = Tw_inv @ _body_T(d, bid_th) @ th_vT
             th_u = (th_v @ M_th[:3, :3].T + M_th[:3, 3]) * 1000.0
-            gid_thc = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, f"{pfx}thenar_cover_collision_1")
+            gid_thc = next(
+                g
+                for g in range(m.ngeom)
+                if m.geom_bodyid[g] == bid_th and m.geom_group[g] == 3 and (m.geom_contype[g] & prepare_workcell.ROBOT_CONTACT)
+            )
             mid_thc = m.geom_dataid[gid_thc]
             cv = m.mesh_vert[m.mesh_vertadr[mid_thc] : m.mesh_vertadr[mid_thc] + m.mesh_vertnum[mid_thc]]
             Mc = Tw_inv @ _geom_T(d, gid_thc)
@@ -338,11 +365,18 @@ def _extract_bind_mold(m, urdf_zip: Path) -> dict[str, dict]:
             bone_verts, bone_faces = [], []
             for suf in BONE_SUFFIXES:
                 bname = f"{pfx}{suf}"
-                sname = f"{bname}_visual_1"
-                if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, sname) < 0:
-                    raise RuntimeError(f"Missing shape geom {sname} in the model")
-                shape_names.append(sname)
                 bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, bname)
+                sname = next(
+                    (
+                        m.geom(g).name
+                        for g in range(m.ngeom)
+                        if m.geom_bodyid[g] == bid and m.geom_group[g] != 3 and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
+                    ),
+                    None,
+                )
+                if sname is None:
+                    raise RuntimeError(f"Missing shape geom on {bname} in the model")
+                shape_names.append(sname)
                 T_link_bind.append(Tw_inv @ _body_T(d, bid))
 
                 link_list = [bname] + [f"{pfx}{c}" for c in BONE_COVERS.get(suf, [])]
@@ -395,9 +429,16 @@ def _welded_normals(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
 def _link6_cap(m, body: str, segments: int = 64):
     """The cap's disc in the link's frame: the link's drawn geom, vertices, normals and triangles. The flat faces and
     the rim have vertices of their own, so the edge between them stays sharp."""
-    geom = f"{body}_visual_0"
-    gid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, geom)
-    if gid < 0 or m.body(m.geom_bodyid[gid]).name != body:
+    bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body)
+    geom = next(
+        (
+            m.geom(g).name
+            for g in range(m.ngeom)
+            if m.geom_bodyid[g] == bid and m.geom_group[g] != 3 and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
+        ),
+        None,
+    )
+    if bid < 0 or geom is None:
         raise RuntimeError(f"Missing the drawn geom of {body}")
     angles = np.linspace(0.0, 2.0 * np.pi, segments, endpoint=False)
     ring = np.stack([np.zeros(segments), np.cos(angles), np.sin(angles)], axis=1)

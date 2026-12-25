@@ -61,7 +61,6 @@ import type { CompiledPreviewReply, Envelope, Frame, LiveStreamCommand, Reply, R
 import { TeleopRemote } from './teleop-remote';
 import type { GizmoHit, OverlayDensity } from './teleop-overlay';
 import { isViewportRenderer } from './viewport';
-import { loadHousing } from './robot-housing';
 import { WorkcellView, type CameraPreset, type ViewMode } from './view';
 
 function el<T extends HTMLElement = HTMLElement>(id: string) {
@@ -210,8 +209,6 @@ const modeOf = ({ policy }: Session): Mode =>
 let evaluationPolicy: 'teacher' | 'natura-1' = 'teacher';
 // The command ghost stays on until the evaluator turns it off in this browser.
 let ghost = localStorage.getItem('ymir-ghost') !== 'off';
-// The decorative housing of the orbit view is no part of the robot. It stays off until turned on in this browser.
-let housing = localStorage.getItem('ymir-housing') === 'on';
 // Keys sound as they go down until the evaluator mutes them in this browser.
 const sounds = new KeySounds(localStorage.getItem('ymir-sound') === 'off');
 // The joint whose gauge follows its link in the viewport.
@@ -277,7 +274,6 @@ worker.onmessage = ({ data: { id, reply } }: MessageEvent<Envelope>) => {
     view.setHeadInset(viewportInsets());
     view.onDraw = placeChip;
     view.setGhost(ghost);
-    view.setHousing(housing).catch(report);
     view.setMode(mode);
   }
   if (reply.type === 'frame') showFrame(reply.frame);
@@ -989,12 +985,6 @@ function setGhost(on: boolean) {
   localStorage.setItem('ymir-ghost', on ? 'on' : 'off');
   el('ghost').setAttribute('aria-pressed', String(on));
   view.setGhost(on);
-}
-function setHousing(on: boolean) {
-  housing = on;
-  localStorage.setItem('ymir-housing', on ? 'on' : 'off');
-  el('housing').setAttribute('aria-pressed', String(on));
-  return view.setHousing(on);
 }
 // The widths the floating left task panel and right control dock cover. A fit keeps the scene centered between them.
 function viewportInsets() {
@@ -2916,7 +2906,6 @@ function bindUI() {
     placeChip();
   });
   bind('ghost', 'click', () => setGhost(!ghost));
-  bind('housing', 'click', () => setHousing(!housing));
   bind('sound', 'click', () => setSound(sounds.muted));
   // Audio may start only after a gesture on the page.
   for (const type of ['pointerdown', 'keydown'] as const)
@@ -3150,9 +3139,6 @@ function bindUI() {
   });
 }
 async function start() {
-  // The workbench keeps working once the network is offline, so the housing's files arrive while it opens. Without
-  // them it opens all the same, and turning the housing on tries again and reports the failure.
-  const shell = loadHousing().catch(() => {});
   handRemote = new TeleopRemote({
     t,
     report,
@@ -3208,8 +3194,6 @@ async function start() {
   bindUI();
   view.onDraw = placeChip;
   setGhost(ghost);
-  await shell;
-  await setHousing(housing).catch(report);
   setSound(!sounds.muted);
   el('loading').hidden = true;
   el('app').inert = false;
@@ -3230,7 +3214,6 @@ async function start() {
     recording,
     orbitCapture:(...args)=>view.orbitCapture(...args),
     renderPosesPng: (...args) => view.renderPosesPng(...args),
-    housing: setHousing,
     capture: (mode, pose) => ({ tick: activeFrame().sample.tick, ...view.capture(mode, pose) }),
     sound: () => sounds.state(),
   };

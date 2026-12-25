@@ -57,8 +57,11 @@ test('nominal station uses the bundled hardware, measured tabletop, and calibrat
   ).toHaveLength(42);
   expect(world.geomNames.filter((n) => n.includes('_cover_visual_'))).toHaveLength(42);
   expect(world.geomNames.some((n) => n.endsWith('_tip_pad'))).toBe(false);
-  expect(world.geomNames.filter((n) => n.startsWith('torso_link_visual_'))).toHaveLength(57);
+  expect(world.geomNames.filter((n) => n.startsWith('torso_link_visual_'))).toHaveLength(61);
+  expect(world.geomNames.filter((n, i) => n.startsWith('torso_link_collision_') && world.robotGeom(i))).toHaveLength(137);
+  expect(world.geomNames.filter((n, i) => n.includes('_tip_sensor_frame_collision_') && world.robotGeom(i))).toHaveLength(10);
   expect(world.geomNames.filter((n) => /_step_part_\d+_visual_/.test(n))).toHaveLength(14);
+  expect(spec.camera.positionM[2]).toBeCloseTo(1.239221, 5);
   // Native MuJoCo derives its clipping planes from the scene extent, including any parked objects.
   const table = world.geomNames.indexOf('table_top'),
     camera = world.spec.camera;
