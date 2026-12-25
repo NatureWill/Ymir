@@ -116,7 +116,7 @@ Add `--orchestrate` to `sim run` or `sim batch` (or enable **VLM orchestrator** 
 
 ```sh
 bun run sim run examples/stack-three.json --policy natura-1 --model natura-1-tcanvas \
-  --natura-1-mode async --orchestrate --record artifacts/orchestrated-stack.json
+  --orchestrate --record artifacts/orchestrated-stack.json
 bun run sim batch examples/natura-1-push.json --policy natura-1 --model natura-1-tcanvas \
   --jobs 4 --out artifacts/natura-1-batch
 ```

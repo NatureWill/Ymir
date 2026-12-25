@@ -19,7 +19,6 @@ import {
   type ConnectionState,
   type EpisodeHost,
   type ExposeOptions,
-  type Natura1InferenceMode,
 } from '../policy/natura-1/run';
 import { dial, SocketExchange } from '../policy/natura-1/transport';
 import { modelRoute } from '../policy/natura-1/wire';
@@ -122,19 +121,6 @@ let playing = false,
 let geometry: Awaited<ReturnType<typeof trainingGeometry>> | undefined;
 let trustedOrigin: string | null = null;
 const modelField = () => el<HTMLSelectElement>('model');
-function initialNatura1Mode(): Natura1InferenceMode {
-  const param = new URL(location.href).searchParams.get('natura1Mode');
-  if (param === 'async' || param === 'sync') return param;
-  const saved = localStorage.getItem('ymir-natura-1-mode');
-  return saved === 'async' ? 'async' : 'sync';
-}
-let natura1InferenceMode: Natura1InferenceMode = initialNatura1Mode();
-function syncNatura1ModeUI(locked = false) {
-  for (const b of el('natura-1-mode').querySelectorAll<HTMLButtonElement>('button')) {
-    b.setAttribute('aria-pressed', String(b.dataset.natura1Mode === natura1InferenceMode));
-    b.disabled = locked;
-  }
-}
 // The gateway's models for the configured key, as Bun last listed them. Listing never starts a model.
 let models: { id: string; state: string }[] = [],
   modelProblem: Key | undefined,
@@ -1112,7 +1098,6 @@ function showFrame(frame: Frame) {
   promptField().readOnly = locked;
   modelField().disabled = locked;
   el<HTMLButtonElement>('model-refresh').disabled = locked;
-  syncNatura1ModeUI(locked);
   natura1Orchestrator?.render(locked);
   const orchDone = live && Boolean(natura1Orchestrator?.isCompleted);
   const finished = frame.done || orchDone;
@@ -1601,7 +1586,7 @@ async function getRun(epoch: number) {
       showFrame(current);
     },
     'ymir-studio@1',
-    natura1InferenceMode
+    'sync'
   );
   return remote;
 }
@@ -1632,7 +1617,7 @@ async function operateOrchestrated() {
       spec,
       geometry: geometry!,
       natura1Model: ready.route.model,
-      natura1Mode: natura1InferenceMode,
+      natura1Mode: 'sync',
       horizonTicks: session.horizonTicks,
       confirmedUntilTick: orchestratorUntilTick,
       sceneObjects,
@@ -2642,15 +2627,6 @@ function bindUI() {
     showFrame(current);
   });
   bind('model-refresh', 'click', refreshModels);
-  el('natura-1-mode').addEventListener('click', (event) => {
-    if (setupLocked()) return;
-    const val = (event.target as Element).closest('button')?.dataset.natura1Mode as Natura1InferenceMode | undefined;
-    if (val !== 'sync' && val !== 'async') return;
-    natura1InferenceMode = val;
-    localStorage.setItem('ymir-natura-1-mode', val);
-    syncNatura1ModeUI(false);
-  });
-  syncNatura1ModeUI(false);
   bind('time-limit', 'input', () => showFrame(current));
   bind('time-limit', 'change', () => {
     if (!limitField().validity.valid) return;
