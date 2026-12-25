@@ -175,6 +175,7 @@ export class Limb {
   readonly elbow: number[];
   // Projects arm joints into the driver envelope.
   readonly admit: (q: number[]) => number[];
+  private readonly admissionBounds: Workcell['armTracker']['admission'];
   // Whether this limb moves in the human style, which a teacher in that style sets. `follow` then holds every joint a
   // limit stopped, the wrist's among them, where it stopped for the rest of the step, which keeps the arm from jerking
   // near a limit.
@@ -205,6 +206,7 @@ export class Limb {
     this.home = this.joints.map((j) => j.home);
     this.q = [...this.home];
     this.elbow = ELBOW.map((v, i) => (i % 2 ? v : this.sign * v));
+    this.admissionBounds = spec.armTracker.admission;
     this.admit = targetProjector(spec.armTracker.admission);
     this.speeds = spec.armTracker.velocityRadS;
     this.longest = this.speeds.map((v) => 0.9 * v * spec.handTracker.segmentS);
@@ -321,8 +323,25 @@ export class Limb {
       const moved = [0, 0, 0, 0, 0, 0, 0];
       for (;;) {
         const jacobian = full.map((row) => row.map((v, j) => (held[j] ? 0 : v)));
+        const { lowerRad, upperRad, softLowerRad, softUpperRad } = this.admissionBounds;
+        const softPush = (j: number) => {
+          const sl = softLowerRad?.[j],
+            su = softUpperRad?.[j],
+            qj = this.q[j];
+          if (su != null && qj > su) {
+            const band = upperRad[j] - su,
+              u = clamp((qj - su) / band, 0, 1);
+            return -0.12 * u * u * band;
+          }
+          if (sl != null && qj < sl) {
+            const band = sl - lowerRad[j],
+              u = clamp((sl - qj) / band, 0, 1);
+            return 0.12 * u * u * band;
+          }
+          return 0;
+        };
         const drift = posture.map((v, j) =>
-          held[j] && this.human ? moved[j] : held[j] && j >= 5 ? 0 : pull * (v - this.q[j])
+          held[j] && this.human ? moved[j] : held[j] && j >= 5 ? 0 : pull * (v - this.q[j]) + softPush(j)
         );
         const normal = jacobian.map((a, r) =>
           jacobian.map((b, c) => a.reduce((sum, v, j) => sum + v * b[j], 0) + (r === c ? damping : 0))

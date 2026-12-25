@@ -153,6 +153,8 @@ export interface Workcell {
     admission: {
       lowerRad: number[];
       upperRad: number[];
+      softLowerRad?: (number | null)[];
+      softUpperRad?: (number | null)[];
       coupled: { coefficients: number[]; upperBoundRad: number }[];
     };
   };
@@ -375,11 +377,21 @@ function validArmTracker(m: Workcell) {
     !isObject(t.admission)
   )
     return false;
-  const { lowerRad: lower, upperRad: upper, coupled } = t.admission;
+  const { lowerRad: lower, upperRad: upper, softLowerRad, softUpperRad, coupled } = t.admission;
+  const optVector = (v: unknown): v is (number | null)[] =>
+    Array.isArray(v) && v.length === 7 && v.every((x) => x === null || Number.isFinite(x));
   if (
     !vector(lower) ||
     !vector(upper) ||
     lower.some((lo, i) => !(lo < upper[i])) ||
+    (softLowerRad !== undefined || softUpperRad !== undefined
+      ? !optVector(softLowerRad) ||
+        !optVector(softUpperRad) ||
+        softLowerRad.some((sl, i) => {
+          const su = softUpperRad[i];
+          return (sl === null) !== (su === null) || (sl !== null && su !== null && !(lower[i] < sl && sl < su && su < upper[i]));
+        })
+      : false) ||
     !Array.isArray(coupled) ||
     coupled.some(
       (c) =>

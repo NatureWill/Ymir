@@ -245,6 +245,14 @@ def read_robot(path=ROBOT):
         ),
         "half-spaces with seven coefficients and an upperBoundDeg",
     )
+    optional_limits = (
+        lambda v: (
+            isinstance(v, list)
+            and len(v) == 7
+            and all(pair is None or (numbers(pair, 2) and pair[0] < pair[1]) for pair in v)
+        ),
+        "seven null or [lower, upper] pairs",
+    )
     tracker = {
         "algorithm": text,
         "segmentS": positive,
@@ -267,6 +275,8 @@ def read_robot(path=ROBOT):
                     lambda v: numbers([v], 1) and v >= 0,
                     "a non-negative number of degrees",
                 ),
+                "workspaceJointLimitsDeg": optional_limits,
+                "softAvoidanceStartDeg": optional_limits,
             },
             "home": {"source": text, "positionsDeg": {"left": angles, "right": angles}},
             "tracker": {
@@ -2145,16 +2155,39 @@ def arm_tracker(arm, joints):
     inset = limits["forceMotionInsetDeg"]
     lower = [radians(lo + inset) for lo, _ in limits["positionJointLimitsDeg"]]
     upper = [radians(hi - inset) for _, hi in limits["positionJointLimitsDeg"]]
+    workspace = limits.get("workspaceJointLimitsDeg", [None] * 7)
+    soft = limits.get("softAvoidanceStartDeg", [None] * 7)
+    soft_lower, soft_upper = [], []
+    for i, (ws, sf) in enumerate(zip(workspace, soft, strict=True)):
+        if ws is not None:
+            lower[i] = max(lower[i], radians(ws[0]))
+            upper[i] = min(upper[i], radians(ws[1]))
+        if sf is None:
+            soft_lower.append(None)
+            soft_upper.append(None)
+        else:
+            sl, su = radians(sf[0]), radians(sf[1])
+            if not (lower[i] < sl < su < upper[i]):
+                raise ValueError(f"Soft avoidance range of arm joint J{i + 1} must lie strictly within its admission bounds")
+            soft_lower.append(sl)
+            soft_upper.append(su)
     for joint in joints:
         if joint["kind"] == "arm":
             i = int(joint["name"][-1]) - 1
             if not joint["lower"] <= lower[i] < upper[i] <= joint["upper"]:
                 raise ValueError(f"Admission exceeds the travel of {joint['name']}")
+            if soft_lower[i] is not None and not (soft_lower[i] <= joint["home"] <= soft_upper[i]):
+                raise ValueError(f"Home posture of {joint['name']} lies inside its soft avoidance band")
     return {
         **arm["tracker"]["profile"],
         "admission": {
             "lowerRad": lower,
             "upperRad": upper,
+            **(
+                {"softLowerRad": soft_lower, "softUpperRad": soft_upper}
+                if any(v is not None for v in soft_lower)
+                else {}
+            ),
             "coupled": [
                 {
                     "coefficients": list(c["coefficients"]),
