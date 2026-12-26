@@ -86,10 +86,15 @@ test('a package records its friction impedance', async () => {
   for (const impratio of [undefined, 0, -1, Number.NaN, '100'])
     expect(() => readWorkcell({ ...spec, solver: { ...spec.solver, impratio } }, installation)).toThrow('/workcell');
   // The compiled model must carry what the manifest records.
-  const parts = await Bun.file(resolve(workcellDir, spec.partsFile)).bytes(),
-    library = await Bun.file(resolve(workcellDir, spec.libraries[0].partsFile)).bytes();
+  const parts = await Bun.file(resolve(workcellDir, spec.partsFile)).bytes();
   await expect(
-    Physics.compose(world.mj, { ...spec, solver: { ...spec.solver, impratio: 1 } }, parts, [library], groundOf())
+    Physics.compose(
+      world.mj,
+      { ...spec, solver: { ...spec.solver, impratio: 1 } },
+      parts,
+      { read: (path) => Bun.file(resolve(workcellDir, path)).bytes() },
+      groundOf()
+    )
   ).rejects.toThrow('Incompatible');
 });
 

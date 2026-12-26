@@ -727,7 +727,10 @@ async function main() {
     if (unknown) throw new InputError('/arguments', `Unknown object ${unknown}. inspect lists the catalog`);
     const args = [
       ...['uv', 'run', '--locked', '--project', root, 'python', resolve(root, 'scripts/check_objects.py')],
-      ...spec.libraries.flatMap((library) => ['--parts', resolve(workcellDir, library.partsFile)]),
+      ...spec.libraries.flatMap((library) => [
+        '--parts',
+        resolve(workcellDir, library.partsFile ?? `${library.packageSha256}/objects`),
+      ]),
       ...['--tolerance', String(tolerance), ...extra],
     ];
     const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' });

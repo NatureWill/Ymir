@@ -205,21 +205,26 @@ function publishGeometry(id: number, world: Physics) {
 }
 // Drawn-only meshes of each loaded package.
 const packageVisuals = new Map<string, Visuals>();
-// The parts a world composes each scene from, the robot's and each object library's, and the package's drawn
-// meshes unless they are loaded.
+// The parts a world downloads up front: the robot's, any legacy monolithic object libraries, and the package's
+// drawn meshes unless they are loaded. Per-object libraries fetch each object on demand when a scene uses it.
 function packageFiles(spec: Workcell) {
   return [
     spec.partsFile,
-    ...spec.libraries.map((library) => library.partsFile),
+    ...spec.libraries.flatMap((library) => (library.partsFile ? [library.partsFile] : [])),
     ...(packageVisuals.has(spec.packageSha256) ? [] : [spec.visualsFile]),
   ];
 }
 async function loadWorld(mj: Physics['mj'], spec: Workcell, files?: Promise<ArrayBuffer>[]) {
+  const legacyCount = spec.libraries.filter((library) => library.partsFile).length;
   const [data, ...rest] = await Promise.all(
     files ?? packageFiles(spec).map((file) => fetchFile('./workcell/' + file).then((r) => r.arrayBuffer()))
   );
-  const libraries = rest.slice(0, spec.libraries.length),
-    visuals = rest[spec.libraries.length];
+  const legacyByPath = new Map<string, Uint8Array<ArrayBuffer>>();
+  let idx = 0;
+  for (const library of spec.libraries) {
+    if (library.partsFile) legacyByPath.set(library.partsFile, new Uint8Array(rest[idx++]));
+  }
+  const visuals = rest[legacyCount];
   if (visuals) {
     if ((await sha256(new Uint8Array(visuals))) !== spec.visualsSha256)
       throw new Error('Workcell visuals checksum mismatch');
@@ -227,13 +232,14 @@ async function loadWorld(mj: Physics['mj'], spec: Workcell, files?: Promise<Arra
   }
   const found = loadBuiltin(installation.scene);
   if (!found) throw new Error('Missing the scene of the installation');
-  return Physics.compose(
-    mj,
-    spec,
-    new Uint8Array(data),
-    libraries.map((library) => new Uint8Array(library)),
-    resolveScene(found.scene, found.load)
-  );
+  const source = {
+    read: async (path: string) => {
+      const preloaded = legacyByPath.get(path);
+      if (preloaded) return preloaded;
+      return new Uint8Array(await (await fetchFile('./workcell/' + path)).arrayBuffer());
+    },
+  };
+  return Physics.compose(mj, spec, new Uint8Array(data), source, resolveScene(found.scene, found.load));
 }
 async function fetchFile(path: string) {
   const response = await fetch(new URL(path, host.location.href));
@@ -308,6 +314,7 @@ async function handle(id: number, req: Request) {
     return;
   }
   if (req.type === 'previewObjects') {
+    await liveWorld.ensureObjects(req.names);
     const previews = readObjectPreviews(liveWorld, req.names);
     const transfers = [
       ...previews.flatMap((p) => buffers(p)),
@@ -378,6 +385,7 @@ async function handle(id: number, req: Request) {
       }
       replayWorld = next;
     }
+    await (replay ? replayWorld! : liveWorld).ensureObjects(task.scene.objects.map((o) => o.name));
     show(
       id,
       reset(

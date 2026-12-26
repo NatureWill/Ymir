@@ -237,21 +237,38 @@ def compare(root, name, tolerance=0.002):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--parts", action="append", required=True, type=Path, help="a library's parts.bin")
+    parser.add_argument(
+        "--parts",
+        action="append",
+        required=True,
+        type=Path,
+        help="a library's objects directory or legacy parts.bin",
+    )
     parser.add_argument("--tolerance", type=float, default=0.002)
     parser.add_argument("names", nargs="*")
     args = parser.parse_args()
     if not 0 < args.tolerance < 1:
         raise SystemExit("Give a tolerance in meters between 0 and 1")
+    requested = set(args.names)
     found = {}
     with tempfile.TemporaryDirectory() as directory:
-        for index, file in enumerate(args.parts):
+        for index, source in enumerate(args.parts):
             root = Path(directory) / str(index)
-            for path, content in read_parts(file.read_bytes(), "library").items():
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).write_bytes(content)
-            for document in sorted((root / "objects").glob("*.xml")):
-                found[document.stem] = root
+            if source.is_dir():
+                bins = sorted(source.glob("*.bin"))
+                for bin_file in bins:
+                    if requested and bin_file.stem not in requested:
+                        continue
+                    for path, content in read_parts(bin_file.read_bytes(), "library").items():
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).write_bytes(content)
+                    found[bin_file.stem] = root
+            else:
+                for path, content in read_parts(source.read_bytes(), "library").items():
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_bytes(content)
+                for document in sorted((root / "objects").glob("*.xml")):
+                    found[document.stem] = root
         unknown = [name for name in args.names if name not in found]
         if unknown:
             raise SystemExit(f"Unknown object {unknown[0]}")

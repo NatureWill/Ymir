@@ -1,5 +1,14 @@
 import type { DoubleBuffer, MainModule, MjData, MjModel } from '@mujoco/mujoco';
-import { canonical, partsKey, sha256, type Affordance, type ObjectSeam, type Vec3, type Workcell } from '../sim/contract';
+import {
+  canonical,
+  objectPartRef,
+  partsKey,
+  sha256,
+  type Affordance,
+  type ObjectSeam,
+  type Vec3,
+  type Workcell,
+} from '../sim/contract';
 import type { FingertipState, LimbPose, Measurement } from '../sim/measurement';
 import { groundDocument, type SceneGround } from '../sim/scene';
 import { defaultBackend, startPose, type Backend, type Dynamics, type Start } from './backend';
@@ -53,6 +62,11 @@ export interface Shapes {
   cylinders: Cylinder[];
   boxes: Box[];
   spheres: { center: Vec3; radius: number }[];
+}
+// Loads per-object `.bin` files on demand for a world: synchronously on a host disk, or asynchronously in a browser.
+export interface PartsSource {
+  readSync?: (path: string, expectedSha256: string) => Uint8Array<ArrayBuffer>;
+  read?: (path: string) => Promise<Uint8Array<ArrayBuffer>>;
 }
 const meshPath = 'meshes\\/[A-Za-z0-9_][A-Za-z0-9_.-]*';
 const partPaths = {
@@ -172,7 +186,8 @@ export class Physics implements Dynamics {
     entries: Entry[],
     // Where the package's parts are in MuJoCo's file system.
     private readonly parts: string,
-    gloveGrip?: GloveGrip
+    gloveGrip?: GloveGrip,
+    private readonly source?: PartsSource
   ) {
     this.backend = { id: defaultBackend, engine: 'mujoco', version: mj.mj_versionString(), device: 'cpu' };
     this.bind(model, ground, entries, gloveGrip);
@@ -371,38 +386,106 @@ export class Physics implements Dynamics {
     const span = start.pos.map((v, k) => end.pos[k] - v) as Vec3;
     return { bodies, start: start.pos, span, held, rupture: held.map(() => 0), reachM, minLoadN, toughnessJPerM };
   }
+  private static writeParts(mj: MainModule, root: string, files: Map<string, Uint8Array<ArrayBuffer>>, checkExisting = false) {
+    for (const [path, content] of files) {
+      const full = `${root}/${path}`;
+      if (checkExisting && mj.FS.analyzePath(full, false).exists) {
+        throw new Error(`The robot and the object libraries hold ${path} more than once`);
+      }
+      mj.FS.mkdirTree(full.replace(/\/[^/]*$/, ''), 0o755);
+      mj.FS.writeFile(full, content);
+    }
+  }
   // A world that composes each scene from the parts of a robot's package and of its object libraries, in the
   // workcell's order. It starts with the robot on `base`, the fixed part of the installation's own scene.
+  // With a `PartsSource`, per-object libraries load each object's `.bin` on demand instead of all at once.
   static async compose(
     mj: MainModule,
     spec: Workcell,
     robot: Uint8Array<ArrayBuffer>,
-    libraries: Uint8Array<ArrayBuffer>[],
+    libraries: Uint8Array<ArrayBuffer>[] | PartsSource,
     base: SceneGround
   ) {
     if ((await sha256(robot)) !== spec.partsSha256) throw new Error('Workcell parts checksum mismatch');
-    if (libraries.length !== spec.libraries.length) throw new Error('Expected the parts of each object library');
-    for (const [i, library] of libraries.entries())
-      if ((await sha256(library)) !== spec.libraries[i].partsSha256) throw new Error('Object library checksum mismatch');
+    const source = Array.isArray(libraries) ? undefined : libraries;
+    const monolithic: Uint8Array<ArrayBuffer>[] = [];
+    if (Array.isArray(libraries)) {
+      if (libraries.length !== spec.libraries.length) throw new Error('Expected the parts of each object library');
+      for (const [i, library] of libraries.entries()) {
+        if (!spec.libraries[i].partsSha256 || (await sha256(library)) !== spec.libraries[i].partsSha256)
+          throw new Error('Object library checksum mismatch');
+        monolithic.push(library);
+      }
+    } else {
+      for (const lib of spec.libraries) {
+        if (!lib.partsFile || !lib.partsSha256) continue;
+        const bytes = source!.read
+          ? await source!.read(lib.partsFile)
+          : source!.readSync?.(lib.partsFile, lib.partsSha256);
+        if (!bytes) throw new Error(`No loader for legacy library ${lib.id}`);
+        if ((await sha256(bytes)) !== lib.partsSha256) throw new Error('Object library checksum mismatch');
+        monolithic.push(bytes);
+      }
+    }
     // Every host writes the parts to the same paths, so the compiled models match.
     const root = `/ymir/${partsKey(spec)}`;
-    if (!mj.FS.analyzePath(root, false).exists) {
+    if (!mj.FS.analyzePath(`${root}/robot.xml`, false).exists) {
       const parts = readParts(robot, 'robot');
-      for (const library of libraries)
+      for (const library of monolithic)
         for (const [path, content] of readParts(library, 'library')) {
           // They are built apart and share one folder of meshes.
           if (parts.has(path)) throw new Error(`The robot and the object libraries hold ${path} more than once`);
           parts.set(path, content);
         }
-      for (const path of parts.keys()) mj.FS.mkdirTree(`${root}/${path}`.replace(/\/[^/]*$/, ''), 0o755);
-      for (const [path, content] of parts) mj.FS.writeFile(`${root}/${path}`, content);
+      Physics.writeParts(mj, root, parts);
     }
     const model = Physics.compile(mj, root, groundDocument(base), []);
     try {
-      return new Physics(mj, model, spec, base, base, [], root);
+      return new Physics(mj, model, spec, base, base, [], root, undefined, source);
     } catch (error) {
       model.delete();
       throw error;
+    }
+  }
+  // Ensures each named object's MJCF and meshes are unpacked into MuJoCo's file system, fetching per-object `.bin`
+  // files in parallel when running asynchronously (such as in the browser worker).
+  async ensureObjects(names: string[]) {
+    const missing = [...new Set(names)].filter((name) => {
+      if (!this.spec.objects.some((o) => o.name === name)) return false;
+      return !this.mj.FS.analyzePath(`${this.parts}/objects/${name}.xml`, false).exists;
+    });
+    if (!missing.length) return;
+    const loaded = await Promise.all(
+      missing.map(async (name) => {
+        const ref = objectPartRef(this.spec, name);
+        if (!ref) throw new Error(`Missing object parts for ${name}`);
+        const bytes = this.source?.read
+          ? await this.source.read(ref.path)
+          : this.source?.readSync?.(ref.path, ref.sha256);
+        if (!bytes) throw new Error(`No object loader configured for ${name}`);
+        if ((await sha256(bytes)) !== ref.sha256) throw new Error('Object library checksum mismatch');
+        return { name, files: readParts(bytes, 'library') };
+      })
+    );
+    for (const { name, files } of loaded) {
+      if (this.mj.FS.analyzePath(`${this.parts}/objects/${name}.xml`, false).exists) continue;
+      if (!files.has(`objects/${name}.xml`)) throw new Error(`Object parts for ${name} are incomplete`);
+      Physics.writeParts(this.mj, this.parts, files, true);
+    }
+  }
+  // Synchronously unpacks any missing objects via `source.readSync` (used on local disk by CLI and tests).
+  private ensureObjectsSync(names: string[]) {
+    for (const name of names) {
+      const docPath = `objects/${name}.xml`;
+      if (this.mj.FS.analyzePath(`${this.parts}/${docPath}`, false).exists) continue;
+      const ref = objectPartRef(this.spec, name);
+      if (!ref) throw new Error(`Missing object parts for ${name}`);
+      if (!this.source?.readSync)
+        throw new Error(`Object ${name} is not loaded; call ensureObjects() before scene()`);
+      const bytes = this.source.readSync(ref.path, ref.sha256);
+      const files = readParts(bytes, 'library');
+      if (!files.has(docPath)) throw new Error(`Object parts for ${name} are incomplete`);
+      Physics.writeParts(this.mj, this.parts, files, true);
     }
   }
   private static compile(mj: MainModule, root: string, ground: string, names: string[]) {
@@ -418,6 +501,7 @@ export class Physics implements Dynamics {
   // Compiles a lightweight robot-free MJCF containing only the named catalog objects for 3D thumbnail previews.
   // The caller must delete both `data` and `model` after reading geometry.
   compilePreview(names: string[]): { model: MjModel; data: MjData } {
+    this.ensureObjectsSync(names);
     const path = this.parts + '/preview.xml';
     const xml =
       '<mujoco model="preview"><compiler angle="radian" meshdir="meshes" texturedir="meshes"/>' +
@@ -455,6 +539,7 @@ export class Physics implements Dynamics {
       this.ground = ground;
       return;
     }
+    this.ensureObjectsSync(names);
     const model = Physics.compile(this.mj, this.parts, bodies, names);
     try {
       this.bind(model, ground, entries as Entry[], gloveGrip);
@@ -477,7 +562,8 @@ export class Physics implements Dynamics {
         this.ground,
         this.objects.map(({ name }) => spec.objects.find((o) => o.name === name)!),
         this.parts,
-        this.gloveGrip
+        this.gloveGrip,
+        this.source
       );
     } catch (error) {
       model.delete();

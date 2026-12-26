@@ -94,18 +94,46 @@ class Engine:
     compiles the model, names its elements and holds its state.
     """
 
-    def __init__(self, spec, parts, root):
+    def __init__(self, spec, parts, root, object_sources=None):
         self.spec = spec
         self.root = Path(root)
+        self.written_paths = set()
+        self.object_sources = object_sources or {}
         for path, content in parts.items():
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
+            self.written_paths.add(path)
         self.model = None
         self.signature = None
         self.entries = []
         self.declared = []
         self.placed = []
+
+    def ensure_objects(self, names):
+        """Unpack only the per-object `.bin` files the requested scene needs, checking each digest."""
+        for name in names:
+            doc_path = f"objects/{name}.xml"
+            if doc_path in self.written_paths:
+                continue
+            source = self.object_sources.get(name)
+            if source is None:
+                raise ValueError(f"Missing object parts for {name}")
+            path, expected = source
+            data = path.read_bytes()
+            if sha256(data).hexdigest() != expected:
+                raise ValueError("Object library checksum mismatch")
+            files = read_parts(data, "library")
+            if doc_path not in files:
+                raise ValueError(f"Object parts for {name} do not contain {doc_path}")
+            shared = sorted(self.written_paths & set(files))
+            if shared:
+                raise ValueError(f"The robot and the object libraries hold {shared[0]} more than once")
+            for rel, content in files.items():
+                target = self.root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+                self.written_paths.add(rel)
 
     def scene(self, ground, names):
         """Holds the scene's fixed part, the bodies the host wrote for it, and the named catalog objects for the next
@@ -121,6 +149,7 @@ class Engine:
         signature = (ground, tuple(names))
         if signature == self.signature:
             return
+        self.ensure_objects(names)
         self.signature = self.model = None
         self.entries = entries
         (self.root / GROUND).write_text(f'<mujoco model="ground">{ground}</mujoco>')
@@ -543,15 +572,29 @@ def main():
 
     try:
         spec = json.loads(Path(args.spec).read_text())
-        robot, libraries = Path(args.parts).read_bytes(), [Path(path).read_bytes() for path in args.library]
+        robot = Path(args.parts).read_bytes()
         if sha256(robot).hexdigest() != spec.get("partsSha256"):
             raise ValueError("Workcell parts checksum mismatch")
-        if [sha256(library).hexdigest() for library in libraries] != [
-            library.get("partsSha256") for library in spec.get("libraries", [])
-        ]:
-            raise ValueError("Object library checksum mismatch")
-        parts = scene_files(robot, libraries)
+        spec_libraries = spec.get("libraries", [])
+        if len(args.library) != len(spec_libraries):
+            raise ValueError("Expected one library path per workcell library")
+        monolithic = []
+        object_sources = {}
+        for path_str, library in zip(args.library, spec_libraries, strict=True):
+            lib_path = Path(path_str)
+            if "objectParts" in library:
+                if not lib_path.is_dir():
+                    raise ValueError(f"Expected per-object library directory at {lib_path}")
+                for name, expected in library["objectParts"].items():
+                    object_sources[name] = (lib_path / f"{name}.bin", expected)
+            else:
+                data = lib_path.read_bytes()
+                if sha256(data).hexdigest() != library.get("partsSha256"):
+                    raise ValueError("Object library checksum mismatch")
+                monolithic.append(data)
+        parts = scene_files(robot, monolithic)
         engine = MujocoEngine(spec, parts, root)
+        engine.object_sources = object_sources
         send({"backend": engine.backend()})
     except Exception as error:  # The host reports why the engine did not start.
         send({"error": f"{type(error).__name__}: {error}"})
