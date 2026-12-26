@@ -37,6 +37,7 @@ import {
   sessionId,
   unpack,
 } from '../src/policy/natura-1/wire';
+import drop from '../examples/drop.json';
 import taskFile from '../examples/natura-1-push.json';
 import fixture from './fixtures/natura-1-joint.json';
 
@@ -114,7 +115,8 @@ function session(
   respond: (msg: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>,
   horizon = 1600,
   measure: (tick: number) => number[] = () => fixture.measured,
-  station = spec
+  station = spec,
+  stopTick = Infinity
 ) {
   let tick = 0;
   const frames: number[] = [],
@@ -123,8 +125,8 @@ function session(
     sent: Record<string, unknown>[] = [];
   const host: EpisodeHost = {
     async advance(n) {
-      tick += n;
-      return { tick, joints: measure(tick) };
+      tick = Math.min(tick + n, stopTick);
+      return { tick, joints: measure(tick), done: tick === stopTick };
     },
     async expose() {
       frames.push(tick);
@@ -199,6 +201,25 @@ test('entry move, settle wait and reply holds follow the real timeline across st
   await run.cancel();
   expect(sent.length).toBe(3);
 });
+test('early stops during reply waits, entry, execution and coast keep only executed rows', async () => {
+  for (const stop of [1, replyTicks, moving, moving + 1, settled - 1, settled, settled + 20, end0, end0 + 1, start1, start1 + 21]) {
+    const { run, task, sent } = session(response, 1600, undefined, spec, stop);
+    await run.advance(1600);
+    expect(run.tick).toBe(stop);
+    expect(run.cleanup).toBe('session_ended');
+    expect(sent.at(-1)?.type).toBe('end_session');
+    const trace = readTrace(JSON.parse(JSON.stringify(run.trace)), { ...task, horizonTicks: stop }, spec);
+    expect(trace.blocks.length).toBe(stop <= settled ? 0 : stop <= start1 ? 1 : 2);
+    if (stop > replyTicks && stop <= settled)
+      expect(trace.entry!.submitted.length).toBe(Math.max(0, Math.ceil((stop - moving) / publicationTicks)));
+    if (stop > settled && stop <= start1) expect(trace.blocks[0].endTick).toBe(Math.min(stop, end0));
+    if (stop === moving + 1) {
+      trace.entry!.submitted.pop();
+      expect(() => readTrace(trace, { ...task, horizonTicks: stop }, spec)).toThrow('/entry');
+    }
+  }
+});
+
 test('the entry waits for measured feedback to settle and fails after 5 s without it', async () => {
   // Disturb the left shoulder by 0.1 rad on odd 30 Hz samples after the endpoint.
   const endpoint = settled - settleConfirmTicks;
@@ -710,3 +731,84 @@ test('Dual-Phase Async (2.5Hz, P=2) schedules two sockets, replays recordings, a
     world.close();
   }
 });
+
+test('sync and async stop mid-block, close every session and replay exactly through the last measured tick', async () => {
+  const world = await localPhysics(spec);
+  const image = await jpegOf({ width: 448, height: 384, pixels: new Uint8Array(448 * 384 * 3) });
+  const resolved = resolveTask({ ...drop, horizonTicks: 1200, success: { ...drop.success, anytime: true } }, spec);
+  try {
+    const reference = openEpisode(world, resolved, 42);
+    reference.advance(resolved.horizonTicks);
+    const first = reference.result().successTick!;
+    for (const [mode, stop] of [['sync', 240], ['sync', 521], ['async', 240], ['async', 267], ['async', 521], ['async', 621]] as const) {
+      const episode = openEpisode(world, resolved, 42, {
+        policy: stationPolicy(spec),
+        capture: true,
+        // The last admitted segment can cross a replan tick with no further request due.
+        horizonTicks: stop === 521 ? 550 : resolved.horizonTicks,
+        endAfterSuccess: { settleTicks: stop - first },
+      });
+      const captures: number[] = [];
+      const host: EpisodeHost = {
+        async advance(n) {
+          expect(n).toBeGreaterThan(0);
+          episode.advance(n);
+          return { ...episode.sample(), done: episode.done };
+        },
+        async append(commands, until) {
+          episode.append(commands, until);
+        },
+        async expose() {
+          captures.push(episode.tick);
+          return { tick: episode.tick, jpeg: image, camera: fixture.camera };
+        },
+        async startExpose() {
+          if (stop === 240) throw new Error('unused frame');
+          return host.expose();
+        },
+      };
+      const opened = new Set<bigint>();
+      const ended: bigint[] = [];
+      let next = 1n;
+      const connect = async (): Promise<Exchange> => {
+        const sid = next++;
+        return {
+          greeting: Promise.resolve({ ...meta, frame_height: 384, block_state: true }),
+          async ask(msg) {
+            if (msg.type === 'end_session') {
+              expect(msg.session_id).toBe(sid);
+              ended.push(sid);
+              return { type: 'session_ended', session_id: sid };
+            }
+            if (sid === 2n) await Bun.sleep(5);
+            opened.add(sid);
+            return { type: 'action', session_id: sid, step_id: msg.step_id, action: prediction(0) };
+          },
+          close() {},
+        };
+      };
+      const run = new Natura1Run(episode.spec, 42, 'fixture', spec, geometry, episode.sample(), host, connect,
+        undefined, 'ymir-studio@1', mode);
+      await run.advance(resolved.horizonTicks);
+      await run.cancel();
+      expect(episode.done).toBe(true);
+      expect(run.tick).toBe(stop);
+      expect(run.cleanup).toBe('session_ended');
+      expect(ended).toEqual([...opened]);
+      expect(ended.length).toBe(mode === 'async' && stop > 240 ? 2 : 1);
+      expect(captures.every((tick) => tick < stop)).toBe(true);
+      const source = readRecording(JSON.parse(JSON.stringify(episode.recording(run.trace))), spec, readTrace);
+      const last = source.natura1!.blocks.at(-1)!;
+      expect(last.endTick).toBe(stop);
+      expect(last.submitted.length).toBe(Math.ceil((stop - last.startTick) / publicationTicks));
+      expect(source.measuredJoints!.shape).toEqual([stop + 1, spec.joints.length]);
+      const replay = replayEpisode(world, source);
+      replay.advance(resolved.horizonTicks);
+      const recorded = replay.recording();
+      expect(recorded.measuredJoints!.data).toBe(source.measuredJoints!.data);
+      expect(compareRecording(source, recorded).matches).toBe(true);
+    }
+  } finally {
+    world.close();
+  }
+}, 30_000);

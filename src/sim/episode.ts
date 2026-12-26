@@ -25,7 +25,9 @@ export interface Judge {
   observe(tick: number, measured: Measurement): void;
   summary(measured: Measurement): Outcome;
 }
+export type EndAfterSuccessOptions = { settleTicks: number; waitForIdle?: boolean };
 export interface EpisodeOptions {
+  endAfterSuccess?: EndAfterSuccessOptions;
   // Builds the controller once the world holds the episode's scene, which a controller may read as it is made.
   controller: (world: Physics, initial: Vec3[]) => ActionSource;
   // What the recording names the controller by. A Natura-1 run also keeps the measured joints of every tick.
@@ -54,6 +56,8 @@ export class Episode {
   horizonTicks: number;
   readonly judge?: Judge;
   readonly policy: PolicyProfile;
+  private readonly endAfterSuccess?: EndAfterSuccessOptions;
+  private firstSuccessTick?: number;
   private readonly goal?: Goal;
   private readonly provenance?: Natura1Trace;
   private readonly gloveGrip?: GloveGrip;
@@ -86,6 +90,12 @@ export class Episode {
   ) {
     const { dynamics = world, capture = false, unlimited = false, policy } = options;
     this.unlimited = unlimited;
+    this.endAfterSuccess = options.endAfterSuccess;
+    if (
+      this.endAfterSuccess &&
+      (!Number.isSafeInteger(this.endAfterSuccess.settleTicks) || this.endAfterSuccess.settleTicks < 0)
+    )
+      throw new Error('Expected a nonnegative settle tick count');
     this.horizonTicks = unlimited ? horizonRange.maximum : checkedHorizon(spec.horizonTicks);
     this.policy = policy;
     this.goal = options.goal;
@@ -188,6 +198,18 @@ export class Episode {
       this.measured = this.measure();
       const t3 = stages ? performance.now() : 0;
       this.observe();
+      if (!this.unlimited && this.judge && this.endAfterSuccess && this.tick >= 1) {
+        if (this.firstSuccessTick === undefined && this.judge.summary(this.measured).success)
+          this.firstSuccessTick = this.tick;
+        if (
+          this.firstSuccessTick !== undefined &&
+          this.tick >= this.firstSuccessTick + this.endAfterSuccess.settleTicks &&
+          (!this.endAfterSuccess.waitForIdle || this.controller.phase === undefined || this.controller.phase === 'hold')
+        ) {
+          this.end();
+          break;
+        }
+      }
       if (stages) {
         stages[0] += t1 - t0;
         stages[1] += t2 - t1;
@@ -285,7 +307,7 @@ export class Episode {
             measuredJoints: {
               dtype: '<f8' as const,
               shape: [this.tick + 1, this.world.spec.joints.length] as [number, number],
-              data: base64(new Uint8Array(this.measurements.buffer)),
+              data: base64(new Uint8Array(this.measurements.buffer, 0, (this.tick + 1) * this.world.spec.joints.length * 8)),
             },
           }
         : {}),

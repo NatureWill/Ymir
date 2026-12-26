@@ -143,6 +143,31 @@ const results = await inWorkbench(async (page) => {
   assert.equal(await page.locator('#inspector').isVisible(), true);
   await page.screenshot({ path: join(out, 'inspector.png') });
   await page.keyboard.press('Escape');
+  const stop = page.locator('#stop-on-success');
+  assert(await stop.isChecked());
+  await page.locator('#step').click();
+  await page.waitForFunction(() => window.ymir!.state().sample.tick === 1);
+  assert(await stop.isDisabled());
+  await page.evaluate(() => window.ymir!.step(900));
+  const early = await page.evaluate(() => window.ymir!.state());
+  assert(early.done && early.result.success && early.sample.tick < 900);
+  assert((await page.locator('#verdict').innerText()).includes('提前停止'));
+  const earlyFile = join(out, 'early.json');
+  const earlyDownload = page.waitForEvent('download');
+  await page.locator('#export').click();
+  await (await earlyDownload).saveAs(earlyFile);
+  const earlyRecording = readRecording(await Bun.file(earlyFile).json(), spec, readTrace);
+  assert.equal(earlyRecording.spec.horizonTicks, early.sample.tick);
+  await page.locator('#record-file').setInputFiles(earlyFile);
+  await page.locator('#replay-tools').waitFor();
+  await page.evaluate(() => window.ymir!.step(900));
+  assert(await page.evaluate(() => window.ymir!.state().comparison?.matches));
+  await page.locator('#eval-mode').click();
+  await page.locator('#eval-tools').waitFor();
+  // Compare full-length runs with the CLI's default for non-model policies.
+  await stop.uncheck();
+  await page.waitForFunction(() => window.ymir!.state().sample.tick === 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem('ymir.stopOnSuccess')), 'false');
   await page.context().setOffline(true);
   const cases = [];
   // Without a policy the block of the drop task falls with the robot holding still, and the push task plays its

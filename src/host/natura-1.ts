@@ -7,13 +7,14 @@ import { modelRoute, requirePrompt } from '../policy/natura-1/wire';
 import { defaultBackend, type Backend } from '../physics/backend';
 import type { GloveGrip } from '../physics/glove-grip';
 import { InputError, type Natura1Policy, type Workcell } from '../sim/contract';
+import type { EndAfterSuccessOptions } from '../sim/episode';
 import type { Natura1Trace, Recording, Result, Sample } from '../sim/recording';
 import type { AgentReasoningLevel, AgentServiceTier, VlmModelEntry } from '../vlm/config';
 import { poses } from '../web/geometry';
 import { inWorkbench } from './browser';
 import { direct, readKey } from './gateway';
 import { saveNew, workcellDir } from './local';
-import { instantiate, seedsOf, type Task } from '../task/task';
+import { goalOf, instantiate, seedsOf, type Task } from '../task/task';
 
 export interface RenderedImage {
   camera?: string;
@@ -91,7 +92,8 @@ export async function runNatura1(
   engine?: string,
   gloveGrip?: GloveGrip,
   natura1Mode: Natura1InferenceMode = 'sync',
-  orchestrate?: Natura1OrchestrateOptions
+  orchestrate?: Natura1OrchestrateOptions,
+  endAfterSuccess?: EndAfterSuccessOptions
 ): Promise<{ episodes: object[]; physics?: Backend }> {
   if (engine !== undefined && engine !== defaultBackend)
     throw new InputError('/physics', `The workbench integrates on ${defaultBackend}`);
@@ -137,7 +139,7 @@ export async function runNatura1(
                 return {
                   tick: s.tick,
                   done: s.done || s.tick >= capTicks,
-                  goalSuccess: s.result?.success,
+                  goalSuccess: s.done && s.result?.success,
                 };
               },
               captureHeadJpeg: async (scale = 1) => (await host.expose({ scale })).jpeg,
@@ -163,7 +165,7 @@ export async function runNatura1(
                       tick: s.tick,
                       joints: s.joints,
                       done: s.done || s.tick >= capTicks,
-                      goalSuccess: s.result?.success,
+                      goalSuccess: s.done && s.result?.success,
                     };
                   },
                   captureHeadJpeg: async (scale = 1) => (await host.expose({ scale })).jpeg,
@@ -250,9 +252,10 @@ export async function runNatura1(
         if (cancelled) throw new Error('Cancelled at tick ' + run.tick + ' (cleanup ' + run.cleanup + ')');
         const trace = run.trace;
         if (record && trace) await saveNew(record, JSON.stringify(await recording(trace)) + '\n');
+        const finalState = await state();
         episodes.push({
-          ...(await result()),
-          complete: run.tick === horizonTicks,
+          ...(finalState.result ?? (await result())),
+          complete: finalState.done,
           model,
           ...(run.asyncActive && { mode: 'async' as const }),
           actionBlocks: trace?.blocks.length ?? 0,
@@ -273,11 +276,11 @@ export async function runNatura1(
     (page) =>
       sessions(async (seed) => ({
         initial: await page.evaluate(
-          async ({ task, seed, horizonTicks }) => {
-            await window.ymir!.load(task, seed, 'natura-1', horizonTicks);
+          async ({ task, seed, horizonTicks, endAfterSuccess }) => {
+            await window.ymir!.load(task, seed, 'natura-1', horizonTicks, undefined, undefined, endAfterSuccess);
             return window.ymir!.state().sample;
           },
-          { task, seed, horizonTicks }
+          { task, seed, horizonTicks, endAfterSuccess: goalOf(task, seed) ? endAfterSuccess : undefined }
         ),
         host: {
           advance: (n) => page.evaluate((n) => window.ymir!.host.advance(n), n),

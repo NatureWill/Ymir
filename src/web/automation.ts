@@ -1,5 +1,6 @@
 import type { EpisodeHost } from '../policy/natura-1/run';
 import type { Command, TeacherStyle, Vec3 } from '../sim/contract';
+import type { EndAfterSuccessOptions } from '../sim/episode';
 import type { Natura1Trace, Recording } from '../sim/recording';
 import type { ManipulationIR } from '../ir/schema';
 import type { ManipulationIntent } from '../task/teleop';
@@ -17,6 +18,7 @@ export interface WorkbenchAPI {
     horizonTicks?: number,
     actions?: { commands: Command[] },
     teacherStyle?: TeacherStyle,
+    endAfterSuccess?: EndAfterSuccessOptions,
   ) => Promise<Session>;
   teleop: (action: ManipulationIntent) => Promise<Frame>;
   compileIR: (program: ManipulationIR) => Promise<CompiledPreviewReply>;

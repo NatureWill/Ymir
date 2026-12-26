@@ -2,7 +2,7 @@ import { InputError, manipulationPolicy, policies, type PolicyProfile } from '..
 import { AppendedActions, hold, playback } from '../sim/controllers/actions';
 import { teacherFor } from './teachers/source';
 import { TeleopController, type TeleopProgram } from './teleop';
-import { Episode } from '../sim/episode';
+import { Episode, type EndAfterSuccessOptions } from '../sim/episode';
 import type { Dynamics } from '../physics/backend';
 import type { GloveGrip } from '../physics/glove-grip';
 import type { Physics } from '../physics/mujoco';
@@ -12,6 +12,7 @@ import type { EpisodeSpec } from '../sim/spec';
 import { goalOf, instantiate, type Actions, type Task } from './task';
 
 export interface OpenOptions {
+  endAfterSuccess?: EndAfterSuccessOptions;
   // What controls the robot: the task's teacher, a Natura-1 session, or interactive/scripted teleoperation. Without it
   // the episode plays the actions it is given, or holds still.
   policy?: Extract<PolicyProfile, { id: 'teacher' | 'natura-1' | 'teleop' }>;
@@ -50,6 +51,7 @@ export function openEpisode(world: Physics, task: Task, seed: number, options: O
     ...judged(world, spec, goal),
     capture,
     unlimited,
+    endAfterSuccess: options.endAfterSuccess,
     dynamics,
     gloveGrip,
   });

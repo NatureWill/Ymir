@@ -346,7 +346,7 @@ export function createOffsetEpisodeHost(
   return {
     async advance(ticks) {
       const sample = await outer.advance(ticks);
-      return { tick: Math.max(0, sample.tick - baseTick), joints: sample.joints };
+      return { ...sample, tick: Math.max(0, sample.tick - baseTick) };
     },
     async append(commands, until) {
       const absUntil = baseTick + until;

@@ -57,6 +57,14 @@ const seedList = (text?: string) =>
       ? Array.from({ length: to - from + 1 }, (_, i) => from + i)
       : [NaN];
   });
+function settleTicksOf(value: string | undefined, physicsHz: number) {
+  if (value === undefined || value === 'off') return undefined;
+  const seconds = Number(value);
+  const ticks = Math.round(seconds * physicsHz);
+  if (!value.trim() || seconds < 0 || !Number.isSafeInteger(ticks))
+    throw new InputError('/end-after-success', 'Expected nonnegative seconds or off');
+  return ticks;
+}
 const help = {
   commands: {
     schema: 'JSON Schema for a task, with the scenes, the success rules and the actions a run takes',
@@ -72,9 +80,9 @@ const help = {
     validate: 'validate [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT]',
     target:
       'target ACTIONS.json [--station NAME] [--time-limit SECONDS] --at TICK --joint NAME --rad VALUE (prints the joint actions with that target)',
-    run: 'run [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT] [--policy teacher|natura-1] [--teacher-style baseline|human] [--actions ACTIONS.json] [--teleop TELEOP.json] [--physics ENGINE] [--glove-grip high|strong|SLIDE,TORSION,ROLL|off] [--end-after-success SECONDS] [--model NAME | --model-url WSS --key-file FILE] [--natura-1-mode sync|async] [--orchestrate [--vlm-model NAME] [--vlm-base-url URL] [--vlm-key-file FILE | --vlm-key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--instruction-style concise|primary_action|dense_description] [--verify-interval SECONDS] [--max-subtask-time SECONDS] [--max-subtasks N]] [--seed N] [--time-limit SECONDS] [--ticks N] [--record NEW.json]: a task file, or a scene with the rest given here, and what a file states is replaced by what is given here. Without a policy the robot plays the actions or atomic teleop program, or holds still. Without a success rule the run reports no verdict. --glove-grip raises the friction of the hands against objects, on mujoco-wasm alone, and the recording keeps it. --natura-1-mode async enables Dual-Phase Async (2.5 Hz, P=2) on T-Canvas 448×384 block_state models and falls back to sync otherwise. --orchestrate drives Natura-1 through the Pi high-level VLM planner and multi-frame temporal verifier. --teacher-style human moves a teacher at a person\'s pace, along arches and with a free arm that sways, differently for each seed, and the policy of the result and the recording names the style. Without the option YMIR_TEACHER_STYLE gives the style. The style is baseline unless given',
+    run: 'run [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT] [--policy teacher|natura-1] [--teacher-style baseline|human] [--actions ACTIONS.json] [--teleop TELEOP.json] [--physics ENGINE] [--glove-grip high|strong|SLIDE,TORSION,ROLL|off] [--end-after-success SECONDS|off] [--model NAME | --model-url WSS --key-file FILE] [--natura-1-mode sync|async] [--orchestrate [--vlm-model NAME] [--vlm-base-url URL] [--vlm-key-file FILE | --vlm-key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--instruction-style concise|primary_action|dense_description] [--verify-interval SECONDS] [--max-subtask-time SECONDS] [--max-subtasks N]] [--seed N] [--time-limit SECONDS] [--ticks N] [--record NEW.json]: a task file, or a scene with the rest given here, and what a file states is replaced by what is given here. Without a policy the robot plays the actions or atomic teleop program, or holds still. Without a success rule the run reports no verdict. --end-after-success stops a full run the given number of simulation seconds after first success, waiting for a teacher to finish moving. The default is 0 for Natura-1 and off otherwise. --glove-grip raises the friction of the hands against objects, on mujoco-wasm alone, and the recording keeps it. --natura-1-mode async enables Dual-Phase Async (2.5 Hz, P=2) on T-Canvas 448×384 block_state models and falls back to sync otherwise. --orchestrate drives Natura-1 through the Pi high-level VLM planner and multi-frame temporal verifier. --teacher-style human moves a teacher at a person\'s pace, along arches and with a free arm that sways, differently for each seed, and the policy of the result and the recording names the style. Without the option YMIR_TEACHER_STYLE gives the style. The style is baseline unless given',
     batch:
-      'batch TASK.json [TASK.json ...] --out NEW_DIRECTORY [--jobs N|auto] [--physics ENGINE,ENGINE] [--repeat N] [--seeds FROM-TO] [--motion-summary] and the options of run but --seed, --ticks and --record: runs every seed of each task as run does, one process per episode and N at a time, records each and writes summary.json with the counts, the success rate and its 95 % interval. N is 1 unless given, and auto is one per processor, up to the number of episodes. --physics with several engines runs every episode on each and compares the others with the first: the verdicts that agree and the largest difference in each number of the result. --seeds runs those seeds in place of the ones each task lists, for a task that lists bare seeds, to see a policy over more starts. --repeat runs an episode N times where a run does not repeat itself, on an engine that says so or with Natura-1. --motion-summary measures each recording that reached a verdict as motion does and adds the peaks, the drops and the farthest an untouched object moved to its result, and the largest of each to its task and engine',
+      'batch TASK.json [TASK.json ...] --out NEW_DIRECTORY [--jobs N|auto] [--physics ENGINE,ENGINE] [--repeat N] [--seeds FROM-TO] [--motion-summary] [--end-after-success SECONDS|off] and the options of run but --seed, --ticks and --record: runs every seed of each task as run does, one process per episode and N at a time, records each and writes summary.json with the counts, the success rate and its 95 % interval. N is 1 unless given, and auto is one per processor, up to the number of episodes. --physics with several engines runs every episode on each and compares the others with the first: the verdicts that agree and the largest difference in each number of the result. --seeds runs those seeds in place of the ones each task lists, for a task that lists bare seeds, to see a policy over more starts. --repeat runs an episode N times where a run does not repeat itself, on an engine that says so or with Natura-1. --motion-summary measures each recording that reached a verdict as motion does and adds the peaks, the drops and the farthest an untouched object moved to its result, and the largest of each to its task and engine',
     configure:
       'configure --natura-1-origin WSS_ORIGIN --key-file FILE checks the key against the gateway, then saves the origin and key path for models, run --model and serve. configure vlm --base-url URL --model MODEL [--key-file FILE | --key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--no-check] saves an OpenAI-compatible VLM endpoint to ~/.config/ymir/vlm.json; configure vlm show | test | role --role agent|scene|rewrite [--model MODEL] | clear inspects, tests, overrides a feature model, or clears it',
     models: 'models lists the configured gateway models this key may call, loaded or not, without starting any',
@@ -270,6 +278,7 @@ async function main() {
     Object.keys(values).some((key) => !allowed[op].includes(key))
   )
     throw new InputError('/arguments', 'Unknown operation, option or extra argument');
+  const stop = values['end-after-success'];
   const gloveGrip = parseGloveGrip(values['glove-grip']);
   // Refused before a batch writes anything or an engine starts.
   for (const engine of values.physics?.split(',') ?? []) checkGripEngine(gloveGrip, engine);
@@ -1026,7 +1035,9 @@ async function main() {
     readStyle(readPolicy(values.policy), values['teacher-style']);
     readNatura1Mode(readPolicy(values.policy), values['natura-1-mode']);
     const { runBatch } = await import('./batch');
-    return runBatch([file, ...extra], await localManifest(values.station), {
+    const spec = await localManifest(values.station);
+    settleTicksOf(stop, spec.physicsHz);
+    return runBatch([file, ...extra], spec, {
       out: values.out,
       run: batchRun.flatMap((name) =>
         name === 'physics' || values[name] === undefined || values[name] === false
@@ -1260,6 +1271,9 @@ async function main() {
       calibration: view === 'head' ? spec.camera.calibration : undefined,
     };
   }
+  const settleTicks = settleTicksOf(stop, spec.physicsHz);
+  if (stop !== undefined && ticks !== horizonTicks)
+    throw new InputError('/end-after-success', 'Only a complete episode can stop on success');
   if (values.record && (seeds.length !== 1 || ticks !== horizonTicks))
     throw new InputError('/record', 'Select one seed and run the complete episode to record it');
   const engine = values.physics;
@@ -1278,8 +1292,6 @@ async function main() {
     }
   }
   if (chosen === 'natura-1') {
-    if (values['end-after-success'] !== undefined)
-      throw new InputError('/end-after-success', 'A Natura-1 session runs to its time limit');
     const natura1Mode = readNatura1Mode(chosen, values['natura-1-mode']);
     const policy = stationPolicy(spec);
     let url = values['model-url'],
@@ -1385,7 +1397,8 @@ async function main() {
       engine,
       gloveGrip,
       natura1Mode,
-      orchestrateOpts
+      orchestrateOpts,
+      stop === 'off' || ticks !== horizonTicks ? undefined : { settleTicks: settleTicks ?? 0 }
     );
     return {
       taskHash,
@@ -1399,10 +1412,6 @@ async function main() {
       episodes,
     };
   }
-  const settle =
-    values['end-after-success'] === undefined ? undefined : Math.round(Number(values['end-after-success']) * spec.physicsHz);
-  if (settle !== undefined && (!Number.isSafeInteger(settle) || settle < 0 || ticks !== horizonTicks))
-    throw new InputError('/end-after-success', 'Expected seconds, for a run of the complete episode');
   const world = await localPhysics(spec);
   let dynamics: Dynamics | undefined;
   try {
@@ -1416,26 +1425,12 @@ async function main() {
         teleop,
         horizonTicks,
         capture: Boolean(values.record),
+        endAfterSuccess: settleTicks === undefined ? undefined : { settleTicks, waitForIdle: chosen === 'teacher' },
         dynamics,
         gloveGrip,
       });
       policy = episode.policy;
-      if (settle === undefined) episode.advance(ticks);
-      else {
-        // The verdict is read every tenth of a second, and the episode ends `settle` ticks after it first passes,
-        // so a demonstration does not go on standing still to its time limit.
-        let passed: number | undefined;
-        while (episode.tick < ticks) {
-          episode.advance(Math.min(spec.physicsHz / 10, ticks - episode.tick));
-          if (passed === undefined && episode.result().success) passed = episode.tick;
-          // A teacher that is still moving, as on its way home, finishes first.
-          const moving = episode.controller.phase !== undefined && episode.controller.phase !== 'hold';
-          if (passed !== undefined && episode.tick >= passed + settle && !moving) {
-            episode.end();
-            break;
-          }
-        }
-      }
+      episode.advance(ticks);
       if (!episode.done) {
         episodes.push({
           seed,
