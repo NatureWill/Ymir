@@ -805,6 +805,14 @@ main:not(:has(> .sidebar:not([hidden]))) .task-picker {
   min-height: 38px;
   padding: 0 4px;
 }
+.stop-on-success-row {
+  min-height: 28px;
+  cursor: pointer;
+}
+#stop-on-success {
+  margin: 0;
+  accent-color: #171717;
+}
 .setting label,
 .setting > span,
 #natura-1-settings > label {

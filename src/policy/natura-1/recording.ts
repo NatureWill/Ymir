@@ -1,7 +1,7 @@
 import { bytes64, InputError, isObject, policies, stationPolicy, type Workcell } from '../../sim/contract';
 import type { EpisodeSpec } from '../../sim/spec';
 import type { Natura1Trace } from '../../sim/recording';
-import { traceController } from './controller';
+import { publicationCount, traceController } from './controller';
 import { admit, admitted, geometryHash, jointRows, pchipBlock, publicationTicks } from './profile';
 import { checkJpeg, floatRows, requirePrompt, sessionId } from './wire';
 
@@ -84,7 +84,7 @@ function readAsyncTrace(trace: Natura1Trace, spec: Workcell, horizon: number): N
       if (frame?.tick !== expectedFrames[i]) throw new InputError('/natura-1/frames', 'Mismatched exposure tick');
       checkJpeg(bytes64(frame.jpeg), 384);
     });
-    const count = Math.ceil((end - start) / publicationTicks);
+    const count = publicationCount(start, end);
     if (!admitted(block.submitted, dense.slice(0, count), spec))
       throw new InputError('/natura-1/submitted', 'Submitted target differs from the recorded action and profile');
     if (step === 0) {
@@ -174,7 +174,7 @@ export function readTrace(
       if (frame?.tick !== exposures[i]) throw new InputError('/natura-1/frames', 'Mismatched exposure tick');
       checkJpeg(bytes64(frame.jpeg), expectedHeight);
     });
-    const count = end - start <= offset ? 0 : Math.ceil((end - start) / publicationTicks);
+    const count = publicationCount(start, end, offset);
     if (!admitted(block.submitted, dense.slice(0, count), spec))
       throw new InputError(
         '/natura-1/submitted',
@@ -198,6 +198,8 @@ export function readTrace(
     tick = end;
   }
   // The run asks again whenever a reply could still take effect before the horizon.
+  // Joint PCHIP also admits a run that ended within its validated bootstrap wait or entry.
+  if (!trace.blocks.length && trace.sensor === 'head_rgb') return trace;
   if (!trace.blocks.length || (tick < horizon && tick + controller.wait(trace.blocks.length) < horizon))
     throw new InputError('/natura-1', 'Incomplete recorded session');
   return trace;

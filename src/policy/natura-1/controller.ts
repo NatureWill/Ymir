@@ -8,10 +8,29 @@ import {
 } from '../../sim/contract';
 import type { Natura1Block, Natura1Trace } from '../../sim/recording';
 import { pchip } from './pchip';
-import type { Anchor, trainingGeometry } from './profile';
+import { publicationTicks, type Anchor, type trainingGeometry } from './profile';
 import { tcanvasPchip } from './tcanvas';
 
 export type Geometry = Awaited<ReturnType<typeof trainingGeometry>>;
+
+// A publication at the end tick never reaches the episode.
+export function publicationCount(start: number, end: number, offset = 0) {
+  return end - start <= offset ? 0 : Math.ceil((end - start) / publicationTicks);
+}
+
+export function truncateTrace(trace: Natura1Trace, stopTick: number) {
+  const { blocks, entry } = trace;
+  // A pending reply uses the original horizon as its provisional start. A coast after a
+  // completed block belongs to the reply wait, so it must not extend that block.
+  while (blocks.length && blocks.at(-1)!.startTick >= stopTick) blocks.pop();
+  const last = blocks.at(-1);
+  if (last && last.endTick > stopTick) {
+    last.endTick = stopTick;
+    last.submitted.length = publicationCount(last.startTick, stopTick);
+  }
+  if (entry && !last)
+    entry.submitted = entry.submitted.slice(0, publicationCount(entry.startTick + publicationTicks, stopTick));
+}
 
 // A live run as its controller sees it at the end of a confirmed segment.
 export interface Actuator {

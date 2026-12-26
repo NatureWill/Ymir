@@ -54,6 +54,12 @@ Use `--teacher-style human` for seeded human-like motion pacing, arched trajecto
 bun run sim run examples/stack-three.json --policy teacher --teacher-style human --time-limit 10
 ```
 
+### Stop on Success
+
+In Workbench **Run Settings**, **Stop on success** is on by default. It ends a scored evaluation as soon as the rule passes, even while a teacher is moving. The browser remembers your choice. Export and replay use the actual run length.
+
+For full episodes in `sim run` and `sim batch`, Natura-1 stops on success by default. Other policies run to the time limit. Use `--end-after-success 0` to stop immediately or supply a delay in simulation seconds. A CLI teacher also finishes its movement before stopping. Use `--end-after-success off` to disable this behavior. Omit the option for partial runs with `--ticks`.
+
 ### Physics Engines & Glove Grip
 
 By default, episodes run on `mujoco-wasm`. Pass `--physics mujoco-native` on non-model runs to step native Python MuJoCo (`4.2.0`) in a sidecar process, or cross-check a recording across engines:

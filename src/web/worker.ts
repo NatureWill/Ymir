@@ -137,6 +137,7 @@ function reset(session: Session, source?: Recording, targetMode?: WorkspaceMode)
           actions: commands && { format: 'ymir-actions@1', kind: 'joint', commands },
           horizonTicks: session.horizonTicks,
           unlimited: session.unlimited,
+          endAfterSuccess: session.endAfterSuccess,
           capture: true,
           gloveGrip,
         });
@@ -394,6 +395,7 @@ async function handle(id: number, req: Request) {
           seed,
           horizonTicks,
           ...(unlimited && { unlimited: true }),
+          ...(!replay && !unlimited && goal && req.endAfterSuccess && { endAfterSuccess: req.endAfterSuccess }),
           replay: !!replay,
           policy,
           ...(prompt !== undefined && { prompt }),

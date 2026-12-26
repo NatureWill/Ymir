@@ -2,7 +2,9 @@ import { base64, bytes64, InputError, policies, type Command, type Workcell } fr
 import type { EpisodeSpec } from '../../sim/spec';
 import type { Exposure, Natura1Trace, Sample } from '../../sim/recording';
 import {
+  publicationCount,
   stationController,
+  truncateTrace,
   tcanvasController,
   type Actuator,
   type Geometry,
@@ -31,7 +33,7 @@ export interface ExposeOptions {
 export type HostExposure = Exposure & { camera: number[] };
 
 export interface EpisodeHost {
-  advance(ticks: number): Promise<Pick<Sample, 'tick' | 'joints'>>;
+  advance(ticks: number): Promise<Pick<Sample, 'tick' | 'joints'> & { done?: boolean }>;
   append(commands: Command[], until: number): Promise<void>;
   expose(options?: ExposeOptions): Promise<HostExposure>;
   // A host whose exposure reads the world at the call has this: the run advances while the image renders, and collects
@@ -156,11 +158,12 @@ export class Natura1Run {
     this.frames.push({ tick: frame.tick, jpeg: frame.jpeg });
     return frame.camera;
   }
-  private async flushCaptures() {
+  private async flushCaptures(discard = false) {
     if (!this.pendingCaptures.length) return;
     const pending = this.pendingCaptures;
     this.pendingCaptures = [];
     const results = await Promise.allSettled(pending.map((item) => item.promise));
+    if (discard) return;
     for (let i = 0; i < results.length; i++) {
       const outcome = results[i];
       if (outcome.status === 'rejected') throw outcome.reason;
@@ -174,7 +177,7 @@ export class Natura1Run {
   private async submit(rows: number[][], until: number, firstOffset = 0) {
     const end = Math.min(until, this.task.horizonTicks);
     const submitted = rows
-      .slice(0, end - this.tick <= firstOffset ? 0 : Math.ceil((end - this.tick) / publicationTicks))
+      .slice(0, publicationCount(this.tick, end, firstOffset))
       .map((row) => admit(this.spec, row));
     const commands = submitted.map((row, i) => ({
       tick: this.tick + (i ? i * publicationTicks : firstOffset),
@@ -596,12 +599,23 @@ export class Natura1Run {
           this.launchAsyncTrigger();
         }
         const next = this.asyncActive
-          ? Math.min(target, this.endTick, this.nextCaptureTick, this.nextTriggerTick)
+          ? Math.min(
+              target,
+              this.endTick,
+              this.nextCaptureTick,
+              this.endTick < this.task.horizonTicks ? this.nextTriggerTick : Infinity
+            )
           : Math.min(target, this.endTick, this.exposures[0] ?? Infinity);
         const sample = await this.host.advance(next - this.tick);
-        if (sample.tick !== next) throw new Error('Natura-1 and Episode clocks diverged');
+        if (sample.tick > next || (!sample.done && sample.tick !== next))
+          throw new Error('Natura-1 and Episode clocks diverged');
         this.tick = sample.tick;
         this.measured = sample.joints;
+        if (sample.done) {
+          await this.flushCaptures(true);
+          await this.finish();
+          return;
+        }
         if (this.asyncActive) {
           if (this.tick === this.nextCaptureTick) {
             await this.captureAsyncFrame();
@@ -633,11 +647,7 @@ export class Natura1Run {
       if (this.lost) throw this.lost;
       if (this.tick === this.task.horizonTicks) await this.finish();
     } catch (error) {
-      if (this.pendingCaptures.length) {
-        const pending = this.pendingCaptures;
-        this.pendingCaptures = [];
-        await Promise.allSettled(pending.map((item) => item.promise));
-      }
+      await this.flushCaptures(true);
       await this.finish().catch(() => {});
       if (this.stopped && this.id === undefined && !this.pendingBootstrap && this.cleanup === 'no-session')
         return;
@@ -648,11 +658,13 @@ export class Natura1Run {
   private finish() {
     return (this.closing ??= (async () => {
       try {
+        if (this.trace && this.tick < this.task.horizonTicks) truncateTrace(this.trace, this.tick);
         if (this.inFlight) {
-          await Promise.race([
-            this.inFlight.promise.catch(() => {}),
-            new Promise((resolve) => setTimeout(resolve, 2000)),
-          ]);
+          // A pending phase B bootstrap supplies the session ID needed for end_session.
+          // The transport bounds the wait for a reply. Keep cancellation bounded separately.
+          const reply = this.inFlight.promise.catch(() => {});
+          if (this.stopped) await Promise.race([reply, new Promise((resolve) => setTimeout(resolve, 2000))]);
+          else await reply;
           this.inFlight = undefined;
         }
         const hadAnySession =

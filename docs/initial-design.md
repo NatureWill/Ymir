@@ -35,6 +35,8 @@ The Bun CLI and browser Worker resolve a task JSON and instantiate one seed into
 4. **Measure** (`Physics.measure`): Read joint angles, object poses/velocities, articulated part states, seam rupture, and robot/table/object contacts.
 5. **Observe** (`Scorer.observe`): Evaluate the task's success rule every tick and sample the trajectory every 12 ticks (50 Hz).
 
+For a bounded episode with a judge, `endAfterSuccess` latches the first passing summary after a physics step (tick 1 or later). The episode ends after `settleTicks` more ticks, subject to the original time limit. With `waitForIdle`, the controller must also report `hold` or have no phase. The delay does not restart if the verdict changes. The final verdict still follows the rule, including its `anytime` semantics. Unlimited sessions and replays ignore this option.
+
 ![Episode fixed-tick loop, Natura-1 block timeline, and asynchronous live agent loop.](images/episode-loop.svg)
 
 ### Independent backend selection
@@ -107,6 +109,8 @@ External programs and benchmark suites extend Ymir cleanly without modifying thi
 ## Recording and replay
 
 Every completed run writes an atomic `ymir-episode@1` JSON recording containing `spec`, `workcell`, `policy`, optional `physics`, optional `gloveGrip`, optional `goal`, optional `natura-1` session provenance (model ID, session ID, geometry SHA-256, exposure JPEGs, raw `8×81` actions, `history_action`, `prefix_action`, and per-block `requestMs`), sparse `issued` commands, 50 Hz `samples`, `contacts`, and `result`. `bun run sim replay` and Workbench drop-to-replay re-execute the recorded commands through the recorded workcell and verify trajectory and contact agreement within `1e-7`.
+
+An early stop sets the recorded horizon to the final tick and includes its sample and measured joints. A Natura-1 host can report `done` before the requested tick. The runner discards unused captures, closes each active session with `end_session`, and keeps only blocks and target rows that started before the stop. A reply wait leaves the previous block's end unchanged. A stop before block zero can leave just the initial wait or a partial entry. Replay uses the recorded horizon and issued commands without evaluating a new stop condition.
 
 ## Physical validation
 

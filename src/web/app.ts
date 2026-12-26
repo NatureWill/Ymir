@@ -310,6 +310,8 @@ worker.onerror = (event) => {
 };
 const option = (label: string, value: string) => new Option(label, value);
 const limitField = () => el<HTMLInputElement>('time-limit');
+const stopField = () => el<HTMLInputElement>('stop-on-success');
+const stopPreference = () => localStorage.getItem('ymir.stopOnSuccess') !== 'false';
 const promptField = () => el<HTMLTextAreaElement>('task-prompt');
 function fitPrompt() {
   if (CSS.supports('field-sizing', 'content')) return;
@@ -846,6 +848,7 @@ function populate() {
       editor.value = prompt;
       fitPrompt();
     }
+    stopField().checked = session.goal ? !!session.endAfterSuccess : stopPreference();
     const field = limitField();
     field.min = String(horizonRange.minimum / spec.physicsHz);
     field.max = String(horizonRange.maximum / spec.physicsHz);
@@ -1160,11 +1163,12 @@ function showFrame(frame: Frame) {
     el('result').dataset.state = status;
     el('result-icon').setAttribute('href', status === 'failed' || status === 'diverged' ? '#i-close' : '#i-check');
     el('result-title').textContent = t(status);
-    // An anytime verdict says when the rule first reported success.
+    const stoppedEarly = frame.done && sample.tick < session.horizonTicks && result.success === true;
+    const verdictTick = stoppedEarly ? sample.tick : result.successTick;
     el('verdict').textContent =
       t((result.reason ?? 'noGoal') as Key) +
-      (typeof result.successTick === 'number'
-        ? ' ' + t('decidedAt').replace('{s}', (result.successTick / spec.physicsHz).toFixed(2))
+      (typeof verdictTick === 'number'
+        ? ' ' + t(stoppedEarly ? 'stoppedAt' : 'decidedAt').replace('{s}', (verdictTick / spec.physicsHz).toFixed(2))
         : '') +
       (frame.comparison ? ' ' + t(frame.comparison.matches ? 'verified' : 'mismatch') : '') +
       (session.physics ? ' ' + playedBack(session.physics) : '');
@@ -1177,6 +1181,7 @@ function showFrame(frame: Frame) {
     frame.comparison?.matches === false ||
     (live && !natura1Orchestrator?.hasTimeline && !remote?.trace?.sessionEnded);
   limitField().disabled = locked;
+  stopField().disabled = locked || !session.goal;
   for (const id of ['tasks', 'policy', 'seed'])
     for (const button of el(id).querySelectorAll('button')) button.disabled = locked;
   const teacher = el('policy').querySelector<HTMLButtonElement>('[data-value="teacher"]')!,
@@ -1391,6 +1396,8 @@ async function load(
   actions?: Command[],
   targetWorkspace?: WorkspaceMode,
   teacherStyle?: TeacherStyle,
+  // Automation supplies its own settings independently of the operator's preference.
+  settings: Pick<Session, 'endAfterSuccess'> = { endAfterSuccess: stopPreference() ? { settleTicks: 0 } : undefined },
 ) {
   const replay = isRecording(input);
   if (replay && evaluationLocked()) throw new Error(t('resetToChange'));
@@ -1412,6 +1419,7 @@ async function load(
     ...(teacherStyle && { teacherStyle }),
     actions: policy === 'actions' ? actions : undefined,
     ...(policy === 'teleop' && { unlimited: true }),
+    ...(!replay && policy !== 'teleop' && settings),
     ...(loadWorkspace && { workspace: loadWorkspace }),
   };
   if (!replay && (remote || operating)) {
@@ -1446,7 +1454,7 @@ async function load(
 const host: EpisodeHost = {
   async advance(ticks) {
     await request({ type: 'step', ticks });
-    return current.sample;
+    return { ...current.sample, done: current.done };
   },
   async append(commands, until) {
     await request({ type: 'append', commands, until });
@@ -1628,7 +1636,7 @@ async function operateOrchestrated() {
         tick: current.sample.tick,
         joints: current.sample.joints,
         done: current.done,
-        goalSuccess: current.result?.success,
+        goalSuccess: current.done && current.result?.success,
       }),
       captureHeadJpeg: (scale = 1) => view.headExposure(scale).jpeg,
       onRunCreated: (run) => {
@@ -2627,6 +2635,13 @@ function bindUI() {
     showFrame(current);
   });
   bind('model-refresh', 'click', refreshModels);
+  bind('stop-on-success', 'change', () => {
+    if (workspace !== 'evaluation' || setupLocked() || !session.goal) return;
+    localStorage.setItem('ymir.stopOnSuccess', String(stopField().checked));
+    return changeSetup(() =>
+      load(session.task, session.seed, presetId, modeOf(session), session.horizonTicks, undefined, session.actions)
+    );
+  });
   bind('time-limit', 'input', () => showFrame(current));
   bind('time-limit', 'change', () => {
     if (!limitField().validity.valid) return;
@@ -3174,8 +3189,10 @@ async function start() {
   el('loading').hidden = true;
   el('app').inert = false;
   window.ymir = {
-    load: (input, seed, policy, horizonTicks, actions, teacherStyle) =>
-      load(input, seed, undefined, policy ?? 'actions', horizonTicks, undefined, actions?.commands, undefined, teacherStyle),
+    load: (input, seed, policy, horizonTicks, actions, teacherStyle, endAfterSuccess) =>
+      load(input, seed, undefined, policy ?? 'actions', horizonTicks, undefined, actions?.commands, undefined, teacherStyle, {
+        endAfterSuccess,
+      }),
     teleop: (action) => sendTeleop(action, false, true),
     compileIR: async (program) => {
       const reply = await request({ type: 'compileIR', program });

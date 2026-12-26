@@ -2,6 +2,7 @@ import type { Backend } from '../physics/backend';
 import type { Command, PolicyProfile, TeacherStyle, Vec3, Workcell } from '../sim/contract';
 import type { CompiledModePreview } from '../ir/compiler';
 import type { Diagnostic, ManipulationIR } from '../ir/schema';
+import type { EndAfterSuccessOptions } from '../sim/episode';
 import type { Goal } from '../sim/rules';
 import type { Task } from '../task/task';
 import type {
@@ -60,6 +61,7 @@ export interface Frame {
 export type WorkspaceMode = 'evaluation' | 'teleop' | 'agent' | 'replay';
 export interface Session {
   horizonTicks: number;
+  endAfterSuccess?: EndAfterSuccessOptions;
   unlimited?: boolean;
   model?: string;
   // The task run, or the task a replayed recording amounts to.
@@ -111,6 +113,7 @@ export type Request =
       workspace?: WorkspaceMode;
       actions?: Command[];
       horizonTicks?: number;
+      endAfterSuccess?: EndAfterSuccessOptions;
       unlimited?: boolean;
     }
   | { type: 'workspace'; mode: WorkspaceMode }

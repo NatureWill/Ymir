@@ -128,6 +128,7 @@ export const pchip: Natura1Profile = {
     const entry = trace.entry;
     if (trace.profile !== undefined || trace.heldCommand !== undefined)
       throw new InputError('/natura-1/profile', 'Invalid Controller installation or initial HOLD');
+    if (horizon <= replyTicks && !trace.blocks.length && entry === undefined) return new Pchip(spec);
     // Profile @1 traces have no entry and run blocks back to back; they are refused here.
     if (
       horizon <= replyTicks ||
@@ -140,6 +141,23 @@ export const pchip: Natura1Profile = {
       !Array.isArray(entry.submitted)
     )
       throw new InputError('/natura-1/entry', 'Missing or invalid policy entry');
+    if (!trace.blocks.length) {
+      // No reply took effect. Only the published prefix of the entry is available to check.
+      const moving = replyTicks + publicationTicks;
+      const periods = entry.durationTicks / publicationTicks;
+      const rows = entry.submitted;
+      if (
+        horizon > replyTicks + entryTimeoutTicks ||
+        !Number.isSafeInteger(periods) ||
+        periods < entryPeriods(undefined, entry.measured, entry.measured) ||
+        publicationTicks + entry.durationTicks + settleConfirmTicks >= entryTimeoutTicks ||
+        rows.length !== Math.max(0, Math.ceil((horizon - moving) / publicationTicks)) ||
+        !admitted(rows, rows, spec) ||
+        (rows.length && !admitted([rows[0]], [entry.measured], spec))
+      )
+        throw new InputError('/natura-1/entry', 'Invalid partial policy entry');
+      if (rows.length > periods) entered(entry, rows[periods], horizon, spec);
+    }
     return new Pchip(spec, undefined, entry);
   },
 };

@@ -617,3 +617,45 @@ test('a Natura-1 hold keeps the last targets and the next block continues at its
   episode.advance(18);
   expect(episode.sample().targets[0]).toBeGreaterThan(spec.joints[0].home);
 });
+
+test('stop on first success respects settle ticks across advances and records the exact final sample', () => {
+  const task = resolveTask({ ...dropInput, success: { ...dropInput.success, anytime: true } }, spec);
+  const run = openEpisode(world, task, 42, { capture: true, endAfterSuccess: { settleTicks: 7 } });
+  while (!run.done && !run.result().success) run.advance(1);
+  const first = run.tick;
+  expect(run.result().successTick).toBe(first);
+  expect(run.done).toBe(false);
+  run.advance(task.horizonTicks);
+  expect(run.done).toBe(true);
+  expect(run.tick).toBe(first + 7);
+  expect(run.tick).toBeLessThan(task.horizonTicks);
+  run.advance(10);
+  const source = readRecording(JSON.parse(JSON.stringify(run.recording())), spec, readTrace);
+  expect(source.samples.at(-1)?.tick).toBe(first + 7);
+  expect(source.spec.horizonTicks).toBe(first + 7);
+  const replay = replayEpisode(world, source);
+  replay.advance(task.horizonTicks);
+  expect(replay.tick).toBe(first + 7);
+  expect(compareRecording(source, replay.recording()).matches).toBe(true);
+});
+
+test('only time-limited judged runs stop, and waiting for an active teacher is optional', () => {
+  const task = resolveTask(pushInput, spec);
+  for (const waitForIdle of [false, true]) {
+    const run = openEpisode(world, task, 42, { policy: policies.teacher, endAfterSuccess: { settleTicks: 0, waitForIdle } });
+    run.advance(task.horizonTicks);
+    expect(run.result().success).toBe(true);
+    expect(run.controller.phase).toBe('retract');
+    expect(run.tick === task.horizonTicks).toBe(waitForIdle);
+  }
+  const drop = resolveTask(dropInput, spec);
+  const unlimited = openEpisode(world, drop, 42, { unlimited: true, endAfterSuccess: { settleTicks: 0 } });
+  unlimited.advance(700);
+  expect(unlimited.result().success).toBe(true);
+  expect(unlimited.tick).toBe(700);
+  expect(unlimited.done).toBe(false);
+  const unjudged = openEpisode(world, { ...drop, success: undefined }, 42, { endAfterSuccess: { settleTicks: 0 } });
+  unjudged.advance(700);
+  expect(unjudged.tick).toBe(drop.horizonTicks);
+  expect(unjudged.result().success).toBeUndefined();
+});

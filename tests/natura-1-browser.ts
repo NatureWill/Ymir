@@ -10,6 +10,7 @@ import { base64, bytes64 } from '../src/sim/contract';
 import { compareRecording, readRecording } from '../src/sim/recording';
 import fixture from './fixtures/natura-1-joint.json';
 import push from '../examples/natura-1-push.json';
+import dropTask from '../examples/drop.json';
 
 const assets = join(root, 'artifacts'),
   temporary = join(root, 'tmp');
@@ -49,7 +50,8 @@ async function result(args: string[], ok = true) {
     proc.exited,
   ]);
   assert.equal(code, ok ? 0 : 1, stderr);
-  assert.equal(ok ? stderr : stdout, '');
+  if (ok && args.includes('--orchestrate')) assert.match(stderr, /goal_met/);
+  else assert.equal(ok ? stderr : stdout, '');
   return JSON.parse(ok ? stdout : stderr);
 }
 const proc = Bun.spawnSync([
@@ -226,6 +228,68 @@ try {
     );
     if (step)
       assert.equal(block.historyAction, base64((received.history_action as { data: Uint8Array }).data));
+  }
+  const earlyTask = { ...dropTask, id: 'early-drop', success: { ...dropTask.success, anytime: true } };
+  const earlyPath = join(out, 'early-task.json');
+  await Bun.write(earlyPath, JSON.stringify(earlyTask));
+  const earlyArgs = args('fixture', '1');
+  earlyArgs[1] = earlyPath;
+  const earlyFile = join(out, 'early.json');
+  const early = (await result([...earlyArgs, '--record', earlyFile])).episodes[0];
+  assert(early.complete && early.success && early.tick === early.successTick && early.tick < 600);
+  assert.equal(early.cleanup, 'session_ended');
+  assert(sessions.at(-1)!.ended);
+  assert((await result(['replay', earlyFile])).episodes[0].comparison.matches);
+  const delayed = (await result([...earlyArgs, '--end-after-success', '0.01'])).episodes[0];
+  assert.equal(delayed.tick, early.tick + 6);
+  const full = (await result([...earlyArgs, '--end-after-success', 'off'])).episodes[0];
+  assert.equal(full.tick, 600);
+  const partial = (await result([...earlyArgs, '--ticks', '500'])).episodes[0];
+  assert.equal(partial.tick, 500);
+  assert.equal(partial.complete, false);
+  // One planner call starts a subtask. The episode should stop inside a 20-tick slice,
+  // before the first verifier request, and export the issued actions for replay.
+  const planner = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname.endsWith('/models')) return Response.json({ data: [{ id: 'fixture' }] });
+      const call = {
+        index: 0,
+        id: 'call_drop',
+        type: 'function',
+        function: {
+          name: 'run_natura1_subtask',
+          arguments: JSON.stringify({
+            reason: 'The block is falling.',
+            instruction: 'Wait for the blue block to land.',
+            expected_outcome: 'The block rests on the table.',
+          }),
+        },
+      };
+      const chunks = [
+        { choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [call] }, finish_reason: null }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] },
+      ];
+      return new Response(chunks.map((chunk) => 'data: ' + JSON.stringify(chunk) + '\n\n').join('') + 'data: [DONE]\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    },
+  });
+  try {
+    const path = join(out, 'orchestrated.json');
+    const report = await result([
+      ...earlyArgs, '--orchestrate', '--vlm-base-url', planner.url.href + 'v1', '--vlm-model', 'fixture',
+      '--vlm-key-file', tokenFile, '--end-after-success', '0.03', '--record', path,
+    ]);
+    const episode = report.episodes[0];
+    assert(episode.complete && episode.success);
+    assert.equal(episode.tick, early.tick + 18);
+    assert.equal(episode.cleanup, 'session_ended');
+    assert.equal(episode.orchestrator.timeline[0].stopReason, 'goal_met');
+    assert((await result(['replay', path])).episodes[0].comparison.matches);
+  } finally {
+    await planner.stop(true);
   }
   for (const model of ['duplicate', 'disconnect']) {
     const partial = join(out, model + '.json'),
@@ -424,6 +488,25 @@ try {
     await page.waitForFunction((id) => window.ymir?.state().result.task === id, task.id);
     assert.equal(await editor.inputValue(), task.prompt);
     assert.equal(requests.length, 3);
+    await drop(earlyTask);
+    await page.waitForFunction((id) => window.ymir!.state().result.task === id, earlyTask.id);
+    await page.locator('#policy [data-value="natura-1"]').click();
+    await model.selectOption('fixture');
+    await page.locator('#play').click();
+    await page.waitForFunction(() => !(document.querySelector('#export') as HTMLButtonElement).disabled);
+    const verdict = await page.locator('#verdict').innerText();
+    assert(verdict.includes('Stopped early at') && !verdict.includes('Reached at'), verdict);
+    const exported = page.waitForEvent('download');
+    await page.locator('#export').click();
+    const earlyWebPath = join(out, 'early-web.json');
+    await (await exported).saveAs(earlyWebPath);
+    const earlyWeb = readRecording(await Bun.file(earlyWebPath).json(), spec, readTrace);
+    assert.equal(earlyWeb.spec.horizonTicks, early.tick);
+    assert(earlyWeb.natura1!.sessionEnded);
+    await drop(earlyWeb);
+    await page.locator('#replay-tools').waitFor();
+    await page.evaluate(() => window.ymir!.step(600));
+    assert(await page.evaluate(() => window.ymir!.state().comparison?.matches));
   }, url);
   assert((await result(['replay', downloads])).episodes[0].comparison.matches);
   assert.deepEqual(errors, []);
