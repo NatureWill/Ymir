@@ -13,7 +13,7 @@ import {
   withLibraries,
   type Workcell,
 } from '../sim/contract';
-import { Physics } from '../physics/mujoco';
+import { Physics, type PartsSource } from '../physics/mujoco';
 import { resolveScene, type SceneGround, type SceneLoader } from '../sim/scene';
 import { builtinScenes, readSceneFile } from '../task/task';
 
@@ -66,8 +66,16 @@ export function groundOf(): SceneGround {
 export async function localPhysics(spec: Workcell) {
   const mj = await loadMuJoCo({ print: console.error, printErr: console.error });
   const file = (path: string) => Bun.file(resolve(workcellDir, path)).bytes();
-  const libraries = await Promise.all(spec.libraries.map((library) => file(library.partsFile)));
-  return Physics.compose(mj, spec, await file(spec.partsFile), libraries, groundOf());
+  const source: PartsSource = {
+    read: (path) => file(path),
+    readSync: (path, expected) => {
+      const bytes = new Uint8Array(readFileSync(resolve(workcellDir, path)));
+      const actual = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+      if (actual !== expected) throw new Error('Object library checksum mismatch');
+      return bytes;
+    },
+  };
+  return Physics.compose(mj, spec, await file(spec.partsFile), source, groundOf());
 }
 export async function saveNew(path: string, content: string | Uint8Array) {
   await mkdir(dirname(resolve(path)), { recursive: true });

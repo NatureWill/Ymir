@@ -165,7 +165,7 @@ export interface Workcell {
   environments: Environment[];
   // The libraries the objects come from, each the build a host found installed: the installation's library first,
   // then those the host adds to it, as a program's own objects.
-  libraries: Pick<Library, 'id' | 'packageSha256' | 'partsFile' | 'partsSha256'>[];
+  libraries: Pick<Library, 'id' | 'packageSha256' | 'objectParts' | 'partsFile' | 'partsSha256'>[];
   // The objects a scene may place, library by library, in each library's order. A name belongs to one object. `boundsM` encloses the collision geometry in
   // the object frame, minimum then maximum corner, so the origin rests -boundsM[0][2] above a support.
   // A fixed `marker` is a weightless mocap body that collides with nothing and stays where the task
@@ -572,14 +572,27 @@ export function readWorkcell(value: unknown, installation: Installation): Workce
     !Array.isArray(m.libraries) ||
     m.libraries[0]?.id !== installation.library ||
     new Set(m.libraries.map((l) => l?.id)).size !== m.libraries.length ||
-    m.libraries.some(
-      (l) =>
-        !isObject(l) ||
-        typeof l.id !== 'string' ||
-        !digest(l.packageSha256) ||
-        l.partsFile !== `${l.packageSha256}/parts.bin` ||
-        !digest(l.partsSha256)
-    ) ||
+    m.libraries.some((l) => {
+      if (!isObject(l) || typeof l.id !== 'string' || !digest(l.packageSha256)) return true;
+      if (l.objectParts !== undefined) {
+        if (l.partsFile !== undefined || l.partsSha256 !== undefined || !isObject(l.objectParts)) return true;
+        return Object.entries(l.objectParts).some(
+          ([name, hash]) => !/^[a-z][a-z0-9_]{0,31}$/.test(name) || !digest(hash)
+        );
+      }
+      return l.partsFile !== `${l.packageSha256}/parts.bin` || !digest(l.partsSha256);
+    }) ||
+    (() => {
+      const seen = new Set<string>();
+      for (const l of m.libraries) {
+        if (!l.objectParts) continue;
+        for (const name of Object.keys(l.objectParts)) {
+          if (seen.has(name)) return true;
+          seen.add(name);
+        }
+      }
+      return false;
+    })() ||
     !Array.isArray(m.joints) ||
     m.joints.length !== 54 ||
     m.joints.some(
@@ -637,15 +650,30 @@ export function readWorkcell(value: unknown, installation: Installation): Workce
   }
   return m;
 }
-// A library of objects, built apart from any robot: its objects as MJCF parts and each object's entry.
+// A library of objects, built apart from any robot: each object packed as `<packageSha256>/objects/<name>.bin`
+// (mapped in `objectParts`), or a legacy monolithic `<packageSha256>/parts.bin`, with each object's entry.
 export interface Library {
   schemaVersion: 1;
   id: string;
   engine: string;
-  partsFile: string;
-  partsSha256: string;
   packageSha256: string;
+  objectParts?: Record<string, string>;
+  partsFile?: string;
+  partsSha256?: string;
   objects: Workcell['objects'];
+}
+// The relative path and SHA-256 of one object's packed parts within a per-object library, or undefined if it lives
+// in a legacy monolithic library bundle.
+export function objectPartRef(
+  spec: Pick<Workcell, 'libraries'>,
+  name: string
+): { path: string; sha256: string } | undefined {
+  for (const library of spec.libraries) {
+    if (library.objectParts && Object.hasOwn(library.objectParts, name)) {
+      return { path: `${library.packageSha256}/objects/${name}.bin`, sha256: library.objectParts[name] };
+    }
+  }
+  return undefined;
 }
 // A robot package's manifest with the objects of its libraries, the installation's first: the workcell a host runs
 // and a recording carries. They are built apart, by the same MuJoCo, and no two of them hold an object of one name.
@@ -657,14 +685,21 @@ export function withLibraries(manifest: unknown, libraries: unknown[]): unknown 
   const named = libraries.map((library) => {
     if (!isObject(library) || library.schemaVersion !== 1 || library.engine !== manifest.engine || !Array.isArray(library.objects))
       throw new InputError('/library', 'Prepare the object library with bun run prepare:assets');
+    const names: string[] = [];
     for (const object of library.objects) {
       const name = isObject(object) ? object.name : undefined;
       if (owner.has(name))
         throw new InputError('/library', `The libraries ${owner.get(name)} and ${library.id} both hold the object ${name}`);
       owner.set(name, library.id);
+      if (typeof name === 'string') names.push(name);
       objects.push(object);
     }
-    const { id, packageSha256, partsFile, partsSha256 } = library;
+    const { id, packageSha256, objectParts, partsFile, partsSha256 } = library;
+    if (objectParts !== undefined) {
+      if (!isObject(objectParts) || Object.keys(objectParts).length !== names.length || names.some((n) => !Object.hasOwn(objectParts, n)))
+        throw new InputError('/library', `Prepare the object library ${String(id)} with bun run prepare:assets`);
+      return { id, packageSha256, objectParts };
+    }
     return { id, packageSha256, partsFile, partsSha256 };
   });
   return { ...manifest, libraries: named, objects };

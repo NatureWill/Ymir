@@ -49,9 +49,12 @@ export async function build(directory = dist) {
   const libraries = await Bun.file(resolve(workcellDir, 'libraries.json')).json();
   for await (const path of new Bun.Glob('libraries/*.json').scan(workcellDir)) {
     const library = await Bun.file(resolve(workcellDir, path)).json();
+    const partsEntry: [string, string] = library.partsFile
+      ? [resolve(workcellDir, library.partsFile), 'workcell/' + library.partsFile]
+      : [resolve(workcellDir, library.packageSha256, 'objects'), 'workcell/' + library.packageSha256 + '/objects'];
     assets.push(
       [resolve(workcellDir, path), 'workcell/' + path],
-      [resolve(workcellDir, library.partsFile), 'workcell/' + library.partsFile],
+      partsEntry,
       [resolve(workcellDir, library.packageSha256, 'licenses'), 'workcell/' + library.packageSha256 + '/licenses']
     );
   }

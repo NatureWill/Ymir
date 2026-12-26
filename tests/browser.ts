@@ -500,6 +500,9 @@ const results = await inWorkbench(async (page) => {
   assert(await page.locator('#control-open').isVisible());
   await page.locator('#control-open').click();
   assert(await page.locator('#eval-tools').isVisible());
+  assert.equal(network.length, 0);
+  // Switching to tasks that introduce new catalog objects fetches only those objects' `.bin` files on demand.
+  await page.context().setOffline(false);
   // The manipulating teacher issues the same targets in the browser as in the CLI and reports its phases.
   for (const [file, id, seconds, reason, tick, phase, label] of [
     ['stack.json', 'stack-blocks', 5, 'stacked_at_rest', 1200, 'carry', '把物体移向目标'],
@@ -538,6 +541,8 @@ const results = await inWorkbench(async (page) => {
   assert.equal(await policy(), 'teacher');
   assert.equal(await page.locator('#summary').innerText(), '叠三个方块');
   assert.equal(await page.evaluate(() => window.ymir!.state().sample.objectPoses.length), 3);
+  // Once loaded, the remaining tasks and UI interactions run completely offline again.
+  await page.context().setOffline(true);
   // A scene file opens without a task. The robot holds still and the run ends with no verdict, which is not a failure.
   await page.locator('#task-file').setInputFiles({
     name: 'one-block.json',
@@ -566,7 +571,15 @@ const results = await inWorkbench(async (page) => {
   assert(storedVlm && JSON.parse(storedVlm).roles?.agent === 'qwen4-test');
   assert(!('apiKey' in JSON.parse(storedVlm!)) && !('baseUrl' in JSON.parse(storedVlm!)));
   assert.deepEqual(errors, []);
-  assert.deepEqual(network, []);
+  // Only same-origin requests occurred, and the only workcell fetches were the two newly introduced objects.
+  assert(network.every((u) => u.startsWith(origin)));
+  assert.deepEqual(
+    network
+      .map((u) => new URL(u).pathname)
+      .filter((p) => p.startsWith('/workcell/'))
+      .map((p) => p.replace(/^\/workcell\/[a-f0-9]{64}\//, '')),
+    ['objects/red_block.bin', 'objects/green_block.bin']
+  );
   // A recording selects its own installed geometry, independently of the Evaluate workspace. Each scene draws
   // only its task's objects, so the Evaluate workspace holds the recorded task.
   const shapes = () => page.evaluate(() => window.ymir!.state().poses.length / 12);

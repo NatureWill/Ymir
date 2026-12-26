@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+import hmac
 import io
 import json
 import multiprocessing
@@ -12,10 +13,13 @@ import shutil
 import struct
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 import zlib
 from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 from importlib.metadata import distribution
 from math import isfinite, pi, radians, sqrt
@@ -593,8 +597,9 @@ def cell_hulls(surfaces, counts, sectors=1, through=None, about=2):
     return hulls
 
 
-def read_catalog(directory=None):
-    """Validate the object catalog: one object per JSON file (including subdirectories), named by its stem, in name order."""
+def read_catalog(directory=None, only=None):
+    """Validate the object catalog: one object per JSON file (including subdirectories), named by its stem, in name
+    order. When `only` is given, validate and return only the named stems after checking stem uniqueness."""
 
     def pinned(file):
         """A file by its https URL, or by a member path inside the zip archive at that URL, with the SHA-256 of the
@@ -906,7 +911,15 @@ def read_catalog(directory=None):
                 f"{paths[path.stem].relative_to(root)} and {path.relative_to(root)}"
             )
         paths[path.stem] = path
-    for name, path in sorted(paths.items()):
+    if only is not None:
+        wanted = set(only)
+        unknown = sorted(wanted - set(paths))
+        if unknown:
+            raise ValueError(f"Unknown catalog object {unknown[0]} in {root}")
+        selected = [(name, paths[name]) for name in sorted(wanted)]
+    else:
+        selected = sorted(paths.items())
+    for name, path in selected:
         entry = json.loads(path.read_text())
         meshes = isinstance(entry, dict) and (
             has_mesh(entry.get("geoms"))
@@ -1009,12 +1022,174 @@ def check_digest(content, file, origin):
         )
 
 
+def task_object_names(task_paths):
+    """Object names referenced by one or more task (or scene) JSON files, following local `scene.extends` files."""
+    names = set()
+
+    def walk_scene(scene, base_dir):
+        if not isinstance(scene, dict):
+            return
+        extends = scene.get("extends")
+        if isinstance(extends, str) and extends.endswith(".json"):
+            parent = (base_dir / extends).resolve()
+            if parent.is_file():
+                walk_scene(json.loads(parent.read_text()), parent.parent)
+        for obj in scene.get("objects") or ():
+            if isinstance(obj, dict) and isinstance(obj.get("name"), str):
+                names.add(obj["name"])
+
+    for raw in task_paths:
+        path = Path(raw).resolve()
+        doc = json.loads(path.read_text())
+        if isinstance(doc, dict) and "scene" in doc:
+            walk_scene(doc["scene"], path.parent)
+        elif isinstance(doc, dict):
+            walk_scene(doc, path.parent)
+    return sorted(names)
+
+
+OSS_HOST_RE = re.compile(r"^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])\.oss-([a-z0-9-]+?)(-internal)?\.aliyuncs\.com$")
+
+
+def oss_endpoint_info(url):
+    """Parse an Aliyun OSS virtual-hosted URL into (request_url, bucket, region_id, host), applying optional
+    intranet endpoint rewriting when `YMIR_OSS_USE_INTERNAL=1` or `YMIR_OSS_INTERNAL_REGION` matches."""
+    parsed = urllib.parse.urlsplit(url)
+    match = OSS_HOST_RE.fullmatch((parsed.hostname or "").lower())
+    if not match:
+        return None
+    bucket, region_id, internal = match.groups()
+    host = parsed.netloc
+    internal_region = os.environ.get("YMIR_OSS_INTERNAL_REGION", "").strip().lower()
+    use_internal = os.environ.get("YMIR_OSS_USE_INTERNAL") == "1" or (
+        internal_region and internal_region == region_id
+    )
+    if use_internal and not internal:
+        new_host = f"{bucket}.oss-{region_id}-internal.aliyuncs.com"
+        host = f"{new_host}:{parsed.port}" if parsed.port else new_host
+        url = urllib.parse.urlunsplit((parsed.scheme, host, parsed.path, parsed.query, parsed.fragment))
+    return url, bucket, region_id, host
+
+
+def oss_credentials():
+    """Aliyun OSS credentials from environment variables (`YMIR_OSS_*` or `OSS_*`), falling back to the active
+    `aliyun` CLI profile (`~/.aliyun/config.json`) unless `YMIR_OSS_NO_CLI_CONFIG=1`."""
+    for ak_key, sk_key, token_key in (
+        ("YMIR_OSS_ACCESS_KEY_ID", "YMIR_OSS_ACCESS_KEY_SECRET", "YMIR_OSS_SECURITY_TOKEN"),
+        ("OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET", "OSS_SECURITY_TOKEN"),
+    ):
+        ak = os.environ.get(ak_key, "").strip()
+        sk = os.environ.get(sk_key, "").strip()
+        if ak and sk:
+            token = os.environ.get(token_key, "").strip() or None
+            return ak, sk, token
+    if os.environ.get("YMIR_OSS_NO_CLI_CONFIG") == "1":
+        return None
+    config_path = Path.home() / ".aliyun" / "config.json"
+    if not config_path.is_file():
+        return None
+    try:
+        cfg = json.loads(config_path.read_text())
+        current = cfg.get("current")
+        profile = next((p for p in cfg.get("profiles", []) if p.get("name") == current), None)
+        if profile and profile.get("mode") == "AK":
+            ak = (profile.get("access_key_id") or "").strip()
+            sk = (profile.get("access_key_secret") or "").strip()
+            token = (profile.get("sts_token") or "").strip() or None
+            if ak and sk:
+                return ak, sk, token
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def sign_oss_v4(url, bucket, region_id, host, method="GET", headers=None, credentials=None, now=None):
+    """Build Aliyun OSS V4 (`OSS4-HMAC-SHA256`) signed headers for `GET`/`HEAD` requests."""
+    ak, sk, token = credentials
+    moment = now or datetime.now(timezone.utc)
+    date_stamp = moment.strftime("%Y%m%d")
+    amz_date = moment.strftime("%Y%m%dT%H%M%SZ")
+    payload_hash = "UNSIGNED-PAYLOAD"
+
+    parsed = urllib.parse.urlsplit(url)
+    # CanonicalURI includes `/{bucket}` before the object path, with each segment percent-encoded.
+    raw_path = urllib.parse.unquote(parsed.path or "/")
+    canonical_uri = f"/{bucket}" + urllib.parse.quote(raw_path if raw_path.startswith("/") else "/" + raw_path, safe="/")
+    query_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    canonical_query = "&".join(
+        f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(v, safe='')}"
+        for k, v in sorted(query_pairs)
+    )
+
+    out_headers = dict(headers or {})
+    out_headers["x-oss-content-sha256"] = payload_hash
+    out_headers["x-oss-date"] = amz_date
+    if token:
+        out_headers["x-oss-security-token"] = token
+
+    signed_map = {"host": host}
+    for k, v in out_headers.items():
+        lk = k.lower()
+        if lk in ("content-type", "content-md5") or lk.startswith("x-oss-"):
+            signed_map[lk] = str(v).strip()
+    canonical_headers = "".join(f"{k}:{signed_map[k]}\n" for k in sorted(signed_map))
+    additional_headers = "host"
+    canonical_request = "\n".join(
+        [method.upper(), canonical_uri, canonical_query, canonical_headers, additional_headers, payload_hash]
+    )
+
+    scope = f"{date_stamp}/{region_id}/oss/aliyun_v4_request"
+    string_to_sign = "\n".join(
+        ["OSS4-HMAC-SHA256", amz_date, scope, sha256(canonical_request.encode("utf-8")).hexdigest()]
+    )
+
+    def _hmac(key, msg):
+        return hmac.new(key, msg.encode("utf-8"), sha256).digest()
+
+    k_date = _hmac(("aliyun_v4" + sk).encode("utf-8"), date_stamp)
+    k_region = _hmac(k_date, region_id)
+    k_service = _hmac(k_region, "oss")
+    k_signing = _hmac(k_service, "aliyun_v4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), sha256).hexdigest()
+
+    out_headers["Authorization"] = (
+        f"OSS4-HMAC-SHA256 Credential={ak}/{scope},AdditionalHeaders={additional_headers},Signature={signature}"
+    )
+    return out_headers
+
+
+def urlopen_asset(url, method="GET", headers=None, timeout=300):
+    """Open a pinned asset URL. For Aliyun OSS hosts, try anonymous access first (supporting public buckets and
+    cross-account public objects); on HTTP 403 retry with Aliyun OSS V4 signing when credentials are available."""
+    oss = oss_endpoint_info(url)
+    target_url = oss[0] if oss else url
+    req_headers = dict(headers or {})
+    try:
+        return urllib.request.urlopen(
+            urllib.request.Request(target_url, headers=req_headers, method=method), timeout=timeout
+        )
+    except urllib.error.HTTPError as err:
+        if err.code != 403 or not oss:
+            raise
+        creds = oss_credentials()
+        if not creds:
+            raise RuntimeError(
+                f"HTTP 403 downloading private OSS asset {url}: set YMIR_OSS_ACCESS_KEY_ID and "
+                "YMIR_OSS_ACCESS_KEY_SECRET (or configure aliyun CLI)."
+            ) from err
+        _, bucket, region_id, host = oss
+        signed_headers = sign_oss_v4(target_url, bucket, region_id, host, method=method, headers=req_headers, credentials=creds)
+        return urllib.request.urlopen(
+            urllib.request.Request(target_url, headers=signed_headers, method=method), timeout=timeout
+        )
+
+
 class RemoteFile(io.RawIOBase):
     """A file at a URL, read by HTTP range requests, so that one member of a zip archive downloads alone."""
 
     def __init__(self, url):
         super().__init__()
-        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as response:
+        with urlopen_asset(url, method="HEAD", timeout=60) as response:
             self.url, self.size = response.geturl(), int(response.headers["Content-Length"])
         self.position = 0
 
@@ -1038,9 +1213,7 @@ class RemoteFile(io.RawIOBase):
         span = f"bytes={self.position}-{self.position + count - 1}"
         for attempt in range(3):
             try:
-                with urllib.request.urlopen(
-                    urllib.request.Request(self.url, headers={"Range": span}), timeout=300
-                ) as response:
+                with urlopen_asset(self.url, headers={"Range": span}, timeout=300) as response:
                     if response.status != 206:
                         raise ValueError(f"{self.url} does not serve byte ranges")
                     data = response.read()
@@ -1053,20 +1226,48 @@ class RemoteFile(io.RawIOBase):
         return len(data)
 
 
+def mirror_url_for(file):
+    """When `YMIR_ASSET_MIRROR` is set to a content-addressed base URL (such as
+    `https://example-bucket.oss-cn-beijing.aliyuncs.com/ymir/cache`), return `<mirror>/<sha256>` unless the pinned
+    URL already sits on the same host."""
+    mirror = os.environ.get("YMIR_ASSET_MIRROR", "").strip().rstrip("/")
+    if not mirror:
+        return None
+    mirror_host = urllib.parse.urlsplit(mirror).hostname
+    file_host = urllib.parse.urlsplit(file["url"]).hostname
+    if mirror_host and file_host and mirror_host.lower() == file_host.lower():
+        return None
+    return f"{mirror}/{file['sha256']}"
+
+
 def fetch(file, cache):
-    """A pinned source file, downloaded into the content-addressed cache on first use. A zip member is read from
-    the remote archive by byte ranges, and its own digest is checked."""
+    """A pinned source file, downloaded into the content-addressed cache on first use. When `YMIR_ASSET_MIRROR` is
+    set, tries `<mirror>/<sha256>` first (falling back to the upstream URL on 404). Otherwise a zip member is read
+    from the remote archive by byte ranges, and its own digest is checked."""
     path = cache / file["sha256"]
     if not path.is_file():
-        member = file.get("member")
-        print(f"Downloading {file['url']}" + (f" member {member}" if member else ""), file=sys.stderr)
-        if member:
-            with zipfile.ZipFile(io.BufferedReader(RemoteFile(file["url"]), 1 << 20)) as archive:
-                content = archive.read(member)
-        else:
-            with urllib.request.urlopen(file["url"], timeout=300) as response:
-                content = response.read()
-        check_digest(content, file, "the download")
+        content = None
+        mirrored = mirror_url_for(file)
+        if mirrored:
+            try:
+                print(f"Downloading {mirrored} (mirror for {file['url']})", file=sys.stderr)
+                with urlopen_asset(mirrored, timeout=300) as response:
+                    content = response.read()
+                check_digest(content, file, "the mirror")
+            except urllib.error.HTTPError as err:
+                if err.code != 404:
+                    raise
+                content = None
+        if content is None:
+            member = file.get("member")
+            print(f"Downloading {file['url']}" + (f" member {member}" if member else ""), file=sys.stderr)
+            if member:
+                with zipfile.ZipFile(io.BufferedReader(RemoteFile(file["url"]), 1 << 20)) as archive:
+                    content = archive.read(member)
+            else:
+                with urlopen_asset(file["url"], timeout=300) as response:
+                    content = response.read()
+            check_digest(content, file, "the download")
         cache.mkdir(parents=True, exist_ok=True)
         staged = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         staged.write_bytes(content)
@@ -2860,16 +3061,29 @@ def check_names(documents):
 
 def compile_library(pack, library, catalog, cache):
     """Compile an object catalog apart from any robot into the directory pack, and return the library's manifest:
-    the objects as MJCF parts with their meshes, which a host composes beside a robot's, each object's entry, and
-    the sources of the files. The objects compile under the settings every package's robot document states."""
+    each object packed as its own MJCF and meshes under objects/<name>.bin so hosts load only what a scene places,
+    each object's entry, and the sources of the files. The objects compile under the settings every package's robot
+    document states."""
     compiled = compile_objects(catalog, cache)
     entries = [entry for entry, _ in compiled]
-    parts = {path: content for _, files in compiled for path, content in files.items()}
-    documents = {path: content for path, content in parts.items() if path.startswith("objects/")}
+    documents = {
+        path: content
+        for _, files in compiled
+        for path, content in files.items()
+        if path.startswith("objects/")
+    }
     # Files are named after the model elements that hold them, so distinct names also keep two objects' files apart.
     check_names(documents)
-    meshes = {path: parts[path] for path in sorted(parts.keys() - documents.keys())}
-    (pack / "parts.bin").write_bytes(pack_files(documents | meshes))
+    objects_dir = pack / "objects"
+    objects_dir.mkdir()
+    object_parts = {}
+    for entry, files in compiled:
+        name = entry["name"]
+        doc_path = f"objects/{name}.xml"
+        ordered = {doc_path: files[doc_path], **{p: files[p] for p in sorted(files) if p != doc_path}}
+        blob = pack_files(ordered)
+        (objects_dir / f"{name}.bin").write_bytes(blob)
+        object_parts[name] = sha256(blob).hexdigest()
     sources = [
         {"object": item["name"], "credit": item["credit"], "files": files}
         for item in catalog
@@ -2913,9 +3127,8 @@ def compile_library(pack, library, catalog, cache):
         "schemaVersion": 1,
         "id": library,
         "engine": mujoco.__version__,
-        "partsFile": f"{digest}/parts.bin",
-        "partsSha256": sha256((pack / "parts.bin").read_bytes()).hexdigest(),
         "packageSha256": digest,
+        "objectParts": object_parts,
         # Each catalog object, in name order.
         "objects": entries,
     }

@@ -320,7 +320,7 @@ class Catalog(unittest.TestCase):
                 pack = Path(directory) / "pack"
                 pack.mkdir()
                 manifest = prepare_workcell.compile_library(pack, "tins", prepare_workcell.read_catalog(Path(directory)), Path(directory))
-                (_, document), = physics_sidecar.read_parts((pack / "parts.bin").read_bytes(), "library").items()
+                (_, document), = physics_sidecar.read_parts((pack / "objects" / "tin.bin").read_bytes(), "library").items()
                 return manifest["objects"][0], ET.fromstring(document)
 
         for change in (
@@ -695,7 +695,10 @@ class CompiledObjects(unittest.TestCase):
         self.assertEqual(compiled, names)
         self.assertEqual(first, cold)
         self.assertEqual(again, cold)
-        self.assertEqual(set(cold[1]), {"parts.bin", "objects.json", "licenses/objects.json"})
+        self.assertEqual(
+            set(cold[1]),
+            {*(f"objects/{name}.bin" for name in names), "objects.json", "licenses/objects.json"},
+        )
         # The edit of one object compiles that object alone, and gives the library a build without a cache gives.
         self.write(post={**self.BLOCK, "fixed": True, "color": "#101010"})
         edited, compiled = self.build()
@@ -704,18 +707,19 @@ class CompiledObjects(unittest.TestCase):
         self.assertEqual(edited, self.cold()[0])
 
     def test_worker_processes_compile_what_one_process_does(self):
-        self.write_library()
+        names = self.write_library()
         with tempfile.TemporaryDirectory() as pack:
             manifest = self.compile(pack)
-            parts = (Path(pack) / "parts.bin").read_bytes()
+            parts = {f"objects/{name}.bin": (Path(pack) / "objects" / f"{name}.bin").read_bytes() for name in names}
         (expected, files), compiled = self.cold()
         self.assertEqual(manifest, expected)
-        self.assertEqual(parts, files["parts.bin"])
+        for path, blob in parts.items():
+            self.assertEqual(blob, files[path])
         # The build kept what its workers compiled.
         self.assertEqual(self.build()[1], [])
 
     def test_a_library_is_its_objects_compiled_in_one_model(self):
-        # The reference: one tree holds every object, as an installation's scene does, and is cut into parts.
+        # The reference: one tree holds every object, as an installation's scene does, and is cut into per-object parts.
         self.write_library()
         catalog = prepare_workcell.read_catalog(self.objects)
         tree = ET.Element("mujoco")
@@ -727,7 +731,12 @@ class CompiledObjects(unittest.TestCase):
         model = mujoco.MjModel.from_xml_string(ET.tostring(tree, encoding="unicode"), assets=meshes)
         manifest, files = self.cold()[0]
         self.assertEqual(manifest["objects"], [prepare_workcell.object_entry(model, item) for item in catalog])
-        self.assertEqual(files["parts.bin"], prepare_workcell.pack_files(prepare_workcell.object_parts(tree, catalog, meshes)))
+        for item in catalog:
+            name = item["name"]
+            expected = prepare_workcell.object_parts(tree, [item], meshes)
+            doc_path = f"objects/{name}.xml"
+            ordered = {doc_path: expected[doc_path], **{p: expected[p] for p in sorted(expected) if p != doc_path}}
+            self.assertEqual(files[f"objects/{name}.bin"], prepare_workcell.pack_files(ordered))
 
     def test_a_disabled_cache_is_neither_read_nor_written(self):
         self.write(block=self.BLOCK)
@@ -1062,6 +1071,159 @@ class MeshFiles(unittest.TestCase):
         self.assertEqual(int(half[0, 0, 0]), round(image[:2, :2, 0].mean()))
         with self.assertRaisesRegex(ValueError, "expected a PNG"):
             prepare_workcell.texture_png(b"GIF89a", "t", 1)
+
+    def test_oss_v4_endpoint_and_signature(self):
+        from datetime import datetime, timezone
+
+        url = "https://example-bucket.oss-cn-beijing.aliyuncs.com/ymir/objects/apple/v1/asset.usd"
+        self.assertIsNone(prepare_workcell.oss_endpoint_info("https://huggingface.co/datasets/foo/bar"))
+        info = prepare_workcell.oss_endpoint_info(url)
+        self.assertEqual(info, (url, "example-bucket", "cn-beijing", "example-bucket.oss-cn-beijing.aliyuncs.com"))
+        old = os.environ.get("YMIR_OSS_INTERNAL_REGION")
+        os.environ["YMIR_OSS_INTERNAL_REGION"] = "cn-beijing"
+        try:
+            internal = prepare_workcell.oss_endpoint_info(url)
+            self.assertEqual(
+                internal,
+                (
+                    "https://example-bucket.oss-cn-beijing-internal.aliyuncs.com/ymir/objects/apple/v1/asset.usd",
+                    "example-bucket",
+                    "cn-beijing",
+                    "example-bucket.oss-cn-beijing-internal.aliyuncs.com",
+                ),
+            )
+        finally:
+            if old is None:
+                os.environ.pop("YMIR_OSS_INTERNAL_REGION", None)
+            else:
+                os.environ["YMIR_OSS_INTERNAL_REGION"] = old
+        now = datetime(2026, 12, 26, 6, 0, 0, tzinfo=timezone.utc)
+        headers = prepare_workcell.sign_oss_v4(
+            url,
+            "example-bucket",
+            "cn-beijing",
+            "example-bucket.oss-cn-beijing.aliyuncs.com",
+            method="GET",
+            credentials=("test-ak", "test-sk", "test-sts"),
+            now=now,
+        )
+        self.assertEqual(headers["x-oss-date"], "20261226T060000Z")
+        self.assertEqual(headers["x-oss-content-sha256"], "UNSIGNED-PAYLOAD")
+        self.assertEqual(headers["x-oss-security-token"], "test-sts")
+        self.assertRegex(
+            headers["Authorization"],
+            r"^OSS4-HMAC-SHA256 Credential=test-ak/20261226/cn-beijing/oss/aliyun_v4_request,AdditionalHeaders=host,Signature=[0-9a-f]{64}$",
+        )
+
+    def test_selective_catalog_and_prepare_assets_only_task_merge(self):
+        import subprocess, sys
+
+        block = {
+            "massKg": 0.1,
+            "friction": [0.7, 0.004, 0.0001],
+            "color": "#336699",
+            "geoms": [{"type": "box", "halfSizeM": [0.02, 0.02, 0.02]}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            objs = root / "objects"
+            objs.mkdir()
+            for name in ("alpha", "beta", "gamma"):
+                (objs / f"{name}.json").write_text(json.dumps(block))
+            # Selective read_catalog filters cleanly and rejects unknown names.
+            sub = prepare_workcell.read_catalog(objs, only=["beta", "alpha"])
+            self.assertEqual([o["name"] for o in sub], ["alpha", "beta"])
+            with self.assertRaisesRegex(ValueError, "Unknown catalog object missing"):
+                prepare_workcell.read_catalog(objs, only=["missing"])
+
+            # Task file referencing beta + an object from another library (blue_block) + a local base scene with gamma.
+            base_scene = root / "base_scene.json"
+            base_scene.write_text(json.dumps({"objects": [{"name": "gamma"}]}))
+            task = root / "task.json"
+            task.write_text(
+                json.dumps(
+                    {
+                        "id": "demo",
+                        "scene": {
+                            "extends": "base_scene.json",
+                            "objects": [{"name": "beta"}, {"name": "blue_block"}],
+                        },
+                    }
+                )
+            )
+            self.assertEqual(prepare_workcell.task_object_names([task]), ["beta", "blue_block", "gamma"])
+
+            out = root / "out"
+            cache = root / "cache"
+            script = Path(__file__).resolve().parents[1] / "scripts" / "prepare_assets.py"
+            run = lambda *extra: json.loads(
+                subprocess.check_output(
+                    [sys.executable, str(script), "--assets", str(objs), "--id", "custom", "--output", str(out), "--object-cache", str(cache), *extra],
+                    text=True,
+                )
+            )
+            r1 = run("--only", "alpha")
+            self.assertEqual(r1["objects"], 1)
+            libs = json.loads((out / "libraries.json").read_text())
+            self.assertEqual(sorted(libs["custom"]["objectParts"]), ["alpha"])
+            r2 = run("--task", str(task), "--merge")
+            self.assertEqual(r2["objects"], 3)
+            libs = json.loads((out / "libraries.json").read_text())
+            self.assertEqual(sorted(libs["custom"]["objectParts"]), ["alpha", "beta", "gamma"])
+
+    def test_asset_mirror_serves_by_sha256_and_falls_back_on_404(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        payload_a = b"mirrored-asset-bytes"
+        sha_a = prepare_workcell.sha256(payload_a).hexdigest()
+        payload_b = b"upstream-only-bytes"
+        sha_b = prepare_workcell.sha256(payload_b).hexdigest()
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path)
+                if self.path == f"/mirror/{sha_a}":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(payload_a)
+                elif self.path == "/upstream/b.bin":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(payload_b)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        old = os.environ.get("YMIR_ASSET_MIRROR")
+        os.environ["YMIR_ASSET_MIRROR"] = f"http://localhost:{port}/mirror"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                cache = Path(td)
+                # Mirror hit serves directly without touching upstream.
+                got_a = prepare_workcell.fetch({"url": f"http://127.0.0.1:{port}/upstream/a.bin", "sha256": sha_a}, cache)
+                self.assertEqual(got_a, payload_a)
+                # Mirror 404 falls back cleanly to upstream.
+                got_b = prepare_workcell.fetch({"url": f"http://127.0.0.1:{port}/upstream/b.bin", "sha256": sha_b}, cache)
+                self.assertEqual(got_b, payload_b)
+            self.assertEqual(seen, [f"/mirror/{sha_a}", f"/mirror/{sha_b}", "/upstream/b.bin"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            if old is None:
+                os.environ.pop("YMIR_ASSET_MIRROR", None)
+            else:
+                os.environ["YMIR_ASSET_MIRROR"] = old
+
+
 
 
 if __name__ == "__main__":

@@ -61,7 +61,10 @@ export class Sidecar implements Dynamics {
       process = Bun.spawn(
         [
           ...[...command, '--spec', manifest, '--parts', resolve(workcellDir, spec.partsFile)],
-          ...spec.libraries.flatMap((library) => ['--library', resolve(workcellDir, library.partsFile)]),
+          ...spec.libraries.flatMap((library) => [
+            '--library',
+            resolve(workcellDir, library.partsFile ?? `${library.packageSha256}/objects`),
+          ]),
           ...['--requests', requests, '--replies', replies, '--scenes', join(directory, 'scenes')],
         ],
         { stdin: 'ignore', stdout: 2, stderr: 'inherit' }

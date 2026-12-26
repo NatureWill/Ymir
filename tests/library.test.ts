@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { groundOf, installation, localManifest, localPhysics, localReplayManifest } from '../src/host/local';
+import loadMuJoCo from '@mujoco/mujoco';
+import { groundOf, installation, localManifest, localPhysics, localReplayManifest, workcellDir } from '../src/host/local';
 import { readTrace } from '../src/policy/natura-1/recording';
 import { recordedManifestPaths, type Workcell } from '../src/sim/contract';
-import type { Physics } from '../src/physics/mujoco';
+import { Physics } from '../src/physics/mujoco';
 import { compareRecording, readRecording } from '../src/sim/recording';
 import { handOf } from '../src/sim/rules/rule';
 import { openEpisode, replayEpisode } from '../src/task/open';
@@ -114,4 +117,58 @@ test('a measurement gives how far each hand stands from an object when read, and
   expect(handOf(spec, spec.hands.left.tips[0])).toEqual({ side: 'left', of: 'tip' });
   expect(handOf(spec, spec.hands.right.palm[0])).toEqual({ side: 'right', of: 'palm' });
   expect(handOf(spec, 'table_top')).toBeUndefined();
+});
+
+test('per-object libraries load only the objects a scene requests and verify each digest', async () => {
+  const mj = await loadMuJoCo({ print: console.error, printErr: console.error });
+  const robot = await Bun.file(resolve(workcellDir, spec.partsFile)).bytes();
+  const reads: string[] = [];
+  const lazy = await Physics.compose(
+    mj,
+    spec,
+    robot,
+    {
+      read: async (path) => {
+        reads.push(path);
+        return Bun.file(resolve(workcellDir, path)).bytes();
+      },
+      readSync: (path, expected) => {
+        reads.push(path);
+        const bytes = new Uint8Array(readFileSync(resolve(workcellDir, path)));
+        const actual = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+        if (actual !== expected) throw new Error('Object library checksum mismatch');
+        return bytes;
+      },
+    },
+    groundOf()
+  );
+  try {
+    expect(reads).toEqual([]);
+    lazy.scene(undefined, ['blue_block']);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatch(/\/objects\/blue_block\.bin$/);
+    await lazy.ensureObjects(['blue_block', 'folding_arm']);
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toMatch(/\/objects\/folding_arm\.bin$/);
+    const bad = {
+      ...spec,
+      libraries: spec.libraries.map((l) =>
+        l.objectParts?.spring_button ? { ...l, objectParts: { ...l.objectParts, spring_button: '0'.repeat(64) } } : l
+      ),
+    };
+    const tampered = await Physics.compose(
+      mj,
+      bad,
+      robot,
+      { read: (path) => Bun.file(resolve(workcellDir, path)).bytes() },
+      groundOf()
+    );
+    try {
+      await expect(tampered.ensureObjects(['spring_button'])).rejects.toThrow('Object library checksum mismatch');
+    } finally {
+      tampered.close();
+    }
+  } finally {
+    lazy.close();
+  }
 });
