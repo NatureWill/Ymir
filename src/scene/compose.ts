@@ -5,6 +5,7 @@ import {
   buildSandboxTask,
   clampXYToTable,
   findFreeSpot,
+  findFreeSpotForExisting,
   listCatalogObjects,
   objectCategories,
   placeInsideContainer,
@@ -571,28 +572,26 @@ export async function runSceneAgent(
             errMsg = res.error;
           }
         } else {
-          const others = objects.filter((o) => o.name !== name);
-          const yawRad = typeof args.yawDeg === 'number' && Number.isFinite(args.yawDeg) ? (args.yawDeg * Math.PI) / 180 : 0;
+          const existing = objects.find((o) => o.name === name);
+          const yawRad = typeof args.yawDeg === 'number' && Number.isFinite(args.yawDeg) ? (args.yawDeg * Math.PI) / 180 : undefined;
           const pref: [number, number] | undefined =
             typeof args.x === 'number' && typeof args.y === 'number' ? [args.x, args.y] : undefined;
-          const { tableTopM } = tableOf(req.ground);
-          let candidate: SandboxObject | undefined;
-          if (pref) {
-            const [cx, cy] = clampXYToTable(entry, pref[0], pref[1], req.ground, yawRad);
-            const z = restingZ(entry, tableTopM, yawRad);
-            const direct: SandboxObject = { name, positionM: [cx, cy, z], yawRad: Math.round(yawRad * 1e4) / 1e4 };
-            candidate = validateSandboxObjects([...others, direct], req.spec, req.ground).ok
-              ? direct
-              : findFreeSpot(entry, others, req.spec, req.ground, [cx, cy], yawRad);
+          if (existing) {
+            const xy: [number, number] = pref ?? [existing.positionM[0], existing.positionM[1]];
+            const next = findFreeSpotForExisting(objects, name, xy, req.spec, req.ground, yawRad);
+            if (next) {
+              objects = next;
+              ok = true;
+            }
           } else {
-            candidate = findFreeSpot(entry, others, req.spec, req.ground, undefined, yawRad);
+            const xy = pref && clampXYToTable(entry, pref[0], pref[1], req.ground, yawRad);
+            const candidate = findFreeSpot(entry, objects, req.spec, req.ground, xy, yawRad);
+            if (candidate) {
+              objects = [...objects, candidate];
+              ok = true;
+            }
           }
-          if (candidate) {
-            objects = [...others, candidate];
-            ok = true;
-          } else {
-            errMsg = 'No free space on table';
-          }
+          if (!ok) errMsg = 'No free space on table';
         }
         if (ok) {
           sceneMutated = true;
@@ -608,7 +607,9 @@ export async function runSceneAgent(
         const name = typeof args.name === 'string' ? args.name.trim() : '';
         emit({ type: 'tool_call', name: call.name, summary: name });
         const before = objects.length;
-        objects = objects.filter((o) => o.name !== name);
+        objects = objects
+          .filter((o) => o.name !== name)
+          .map((o) => (o.jitterWith === name ? { ...o, jitterWith: undefined } : o));
         const removed = objects.length < before;
         if (removed) {
           sceneMutated = true;

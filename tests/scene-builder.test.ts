@@ -2,23 +2,32 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { localManifest, root, sceneLoader } from '../src/host/local';
+import { groundOf, localManifest, root, sceneLoader, workcellDir } from '../src/host/local';
+import { instantiate, resolveTask } from '../src/task/task';
 import { resolveScene, sceneGround } from '../src/sim/scene';
 import {
   buildSandboxTask,
+  extractSandboxObjects,
   findContainerUnder,
   findFreeSpot,
+  findFreeSpotForExisting,
   listCatalogObjects,
+  moveSandboxObject,
   placeInsideContainer,
+  restingZ,
+  rotateSandboxObject,
+  toPlacement,
   validateSandboxObjects,
   type SandboxObject,
+  type WorkcellObjectEntry,
 } from '../src/scene/builder';
 import { composeSceneWithVlm, parseSceneComposePlan, readOpenAiChatStream, runSceneAgent, type SceneAgentEvent } from '../src/scene/compose';
-import type { Workcell } from '../src/sim/contract';
+import type { Pose, Workcell } from '../src/sim/contract';
 
-async function runCli(args: string[]) {
+async function runCli(args: string[], env?: Record<string, string>) {
   const proc = Bun.spawn(['bun', 'src/host/cli.ts', ...args], {
     cwd: root,
+    env: { ...Bun.env, ...env },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -29,6 +38,218 @@ async function runCli(args: string[]) {
   ]);
   return { code, stdout, stderr };
 }
+
+// Separated extrema of a tilted compound tool. Neither the upright minimum nor the
+// lowest corner of the rotated box represents its actual point of support.
+const tool: WorkcellObjectEntry = {
+  name: 'test_tool',
+  massKg: 0.6,
+  color: '#112233',
+  boundsM: [[-0.2042, -0.0653, 0.0003], [0.189, 0.0653, 0.0707]],
+  joints: [{ name: 'hinge', kind: 'hinge', range: [-1, 1] }],
+};
+const tilted: SandboxObject = {
+  name: tool.name,
+  positionM: [0.52456789, -0.11234567, 0.5471],
+  yawRad: 1.570212345,
+  rollRad: -1.5744,
+  pitchRad: 0.1305,
+  joints: { hinge: 0.123456789 },
+};
+
+describe('Scene Builder pose editing', () => {
+  const ground = groundOf();
+
+  test('uses signed local minimum height, including explicit zero tilt', () => {
+    expect(restingZ(tool, 0.5)).toBe(0.5002);
+    expect(restingZ(tool, 0.5, 1, 0, 0)).toBe(0.5002);
+    expect(restingZ(tool, 0.5, 1, 0.001, 0)).toBe(0.5003);
+    expect(restingZ(tool, 0.5, tilted.yawRad, tilted.rollRad, tilted.pitchRad)).toBe(0.5901);
+  });
+
+  test('moves, rotates and repairs a tilted tool without changing its support height or joint state', async () => {
+    const base = await localManifest();
+    const spec = { ...base, objects: [...base.objects, tool] };
+    const block: SandboxObject = { name: 'blue_block', positionM: [0.7, 0, 0.525], yawRad: 0 };
+    const objects = [tilted, block];
+    const moved = moveSandboxObject(objects, tool.name, [0.45, 0.1], spec, ground)!;
+    expect(moved.objects).toEqual([{ ...tilted, positionM: [0.45, 0.1, 0.5471] }, block]);
+    const rotated = rotateSandboxObject(objects, tool.name, 0.4567891, spec, ground, { clampXY: true })!;
+    expect(rotated.objects).toEqual([{ ...tilted, yawRad: 0.4567891 }, block]);
+    const repaired = findFreeSpotForExisting(objects, tool.name, [0.7, 0], spec, ground)!;
+    expect(repaired[0].positionM).not.toEqual([0.7, 0, 0.5471]);
+    const [x, y] = repaired[0].positionM;
+    expect(repaired).toEqual([{ ...tilted, positionM: [x, y, 0.5471] }, block]);
+    expect(validateSandboxObjects(repaired, spec, ground).ok).toBe(true);
+    const edge = moveSandboxObject(objects, tool.name, [0, 0], spec, ground)!;
+    expect(validateSandboxObjects(edge.objects, spec, ground).ok).toBe(true);
+    const turn = rotateSandboxObject(edge.objects, tool.name, 0, spec, ground, { clampXY: true })!;
+    expect(turn.rotated.positionM[0]).toBeGreaterThan(edge.moved.positionM[0]);
+    expect(validateSandboxObjects(turn.objects, spec, ground).ok).toBe(true);
+    expect(tilted.positionM).toEqual([0.52456789, -0.11234567, 0.5471]);
+  });
+
+  test('CLI --from --place and agent place_object retain the same tilted group with optional yaw', async () => {
+    const base = await localManifest();
+    const spec = { ...base, objects: [...base.objects, tool] };
+    const follower: SandboxObject = {
+      name: 'blue_block', positionM: [0.55, -0.09, 0.55555555], yawRad: 0.01234567, jitterWith: tool.name,
+    };
+    const objects = [tilted, follower];
+    const dir = await mkdtemp(join(tmpdir(), 'ymir-tool-'));
+    try {
+      // Scene build only reads the catalog. Add the synthetic entry to a private copy of the registry.
+      const libraries = await Bun.file(join(workcellDir, 'libraries.json')).json();
+      libraries.objects.objects.push(tool);
+      libraries.objects.objectParts[tool.name] = '0'.repeat(64);
+      await Bun.write(join(dir, 'libraries.json'), JSON.stringify(libraries));
+      await Bun.write(join(dir, 'stations.json'), Bun.file(join(workcellDir, 'stations.json')));
+      const from = join(dir, 'task.json');
+      await Bun.write(from, JSON.stringify(buildSandboxTask(ground, objects, spec)));
+      for (const yawDeg of [undefined, 30]) {
+        const yawRad = yawDeg === undefined ? tilted.yawRad : Math.PI / 6;
+        const expected = moveSandboxObject(objects, tool.name, [0.6, 0.1], spec, ground, { yawRad })!.objects;
+        expect(expected[0]).toEqual({ ...tilted, positionM: [0.6, 0.1, 0.5471], yawRad });
+        const place = tool.name + '@0.6,0.1' + (yawDeg === undefined ? '' : ',' + yawDeg);
+        const cli = await runCli(['scene', 'build', '--from', from, '--place', place], { YMIR_WORKCELL_DIR: dir });
+        expect(cli.stderr).toBe('');
+        expect(cli.code).toBe(0);
+        expect(JSON.parse(cli.stdout).task.scene.objects).toEqual(expected);
+        const updates: SandboxObject[][] = [];
+        const agent = await runSceneAgent(
+          { instruction: 'Move the tool', spec, ground, currentObjects: objects },
+          async () => ({
+            content: '',
+            toolCalls: [
+              { id: 'move', name: 'place_object', arguments: JSON.stringify({ name: tool.name, x: 0.6, y: 0.1, yawDeg }) },
+              { id: 'remove', name: 'remove_object', arguments: JSON.stringify({ name: tool.name }) },
+            ],
+          }),
+          { maxTurns: 1, onSceneUpdate: (next) => { updates.push(next); } },
+        );
+        expect(updates[0]).toEqual(expected);
+        expect(agent.objects).toEqual([{ ...expected[1], jitterWith: undefined }]);
+        expect(validateSandboxObjects(agent.objects, spec, ground).ok).toBe(true);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('carries followers rigidly and checks the entire group when repairing a drop', async () => {
+    const spec = await localManifest();
+    const leader: SandboxObject = { name: 'blue_block', positionM: [0.5, 0, 0.525], yawRad: 0 };
+    const follower: SandboxObject = {
+      name: 'red_block', positionM: [0.6, 0.02, 0.54], yawRad: 0.21234567, rollRad: 0.02, jitterWith: leader.name,
+    };
+    const obstacle: SandboxObject = { name: 'green_block', positionM: [0.8, 0.12, 0.525], yawRad: 0 };
+    const objects = [follower, obstacle, leader];
+    const moved = moveSandboxObject(objects, leader.name, [0.7, 0.1], spec, ground)!;
+    expect(moved.objects[0].positionM[0]).toBeCloseTo(0.8, 12);
+    expect(moved.objects[0].positionM[1]).toBeCloseTo(0.12, 12);
+    expect(validateSandboxObjects(moved.objects, spec, ground).ok).toBe(false);
+    const repaired = findFreeSpotForExisting(objects, leader.name, [0.7, 0.1], spec, ground)!;
+    expect(validateSandboxObjects(repaired, spec, ground).ok).toBe(true);
+    expect(repaired[0].positionM[0] - repaired[2].positionM[0]).toBeCloseTo(0.1, 12);
+    expect(repaired[0].positionM[1] - repaired[2].positionM[1]).toBeCloseTo(0.02, 12);
+    const rotated = rotateSandboxObject(objects, leader.name, Math.PI / 2, spec, ground)!;
+    const [turned, still, pivot] = rotated.objects;
+    expect(still).toBe(obstacle);
+    expect(pivot).toEqual({ ...leader, yawRad: Math.PI / 2 });
+    expect(turned.positionM[0]).toBeCloseTo(0.48, 12);
+    expect(turned.positionM[1]).toBeCloseTo(0.1, 12);
+    expect(turned.positionM[2]).toBe(0.54);
+    expect(turned).toMatchObject({ jitterWith: leader.name, rollRad: 0.02, yawRad: follower.yawRad + Math.PI / 2 });
+    expect(rotateSandboxObject(objects, follower.name, 1, spec, ground)!.rotated.jitterWith).toBe(leader.name);
+  });
+
+  test('detaches followers, re-seating only upright objects with neutral joints', async () => {
+    const base = await localManifest();
+    const spec = { ...base, objects: [...base.objects, tool] };
+    const leader: SandboxObject = { name: 'blue_block', positionM: [0.5, 0, 0.525], yawRad: 0 };
+    const lid: SandboxObject = { name: 'red_block', positionM: [0.5, 0, 0.575], yawRad: 0, jitterWith: leader.name };
+    const detach = (obj: SandboxObject) =>
+      moveSandboxObject([leader, obj], obj.name, [0.51, 0], spec, ground, { detachFromGroup: true })!;
+    const upright = detach(lid);
+    expect(upright.moved.jitterWith).toBeUndefined();
+    expect(upright.moved.positionM[2]).toBe(0.5255);
+    expect(validateSandboxObjects(upright.objects, spec, ground).ok).toBe(false);
+    const leaning = detach({ ...lid, pitchRad: 0.00002 });
+    expect(leaning.moved.positionM[2]).toBe(0.575);
+    expect(leaning.moved.jitterWith).toBeUndefined();
+    const articulated = { ...tilted, rollRad: 0, pitchRad: 0, jitterWith: leader.name };
+    expect(detach(articulated).moved.positionM[2]).toBe(0.5471);
+    expect(detach({ ...articulated, joints: { hinge: 0 } }).moved.positionM[2]).toBe(0.5002);
+  });
+
+  test('extracts the exact seeded start, replaces episode angles and preserves precision on export', async () => {
+    const base = await localManifest();
+    const spec = { ...base, objects: [...base.objects, tool] };
+    const leader = { ...tilted, rollRad: 2e-8, pitchRad: -0.000023456, jitterXYM: 0.01, jitterYawRad: 0.2 };
+    const follower = { name: 'blue_block', positionM: [0.51, 0.05, 0.525], jitterWith: tool.name };
+    const pose: Pose = { positionM: [0.64567891, 0.01234567, 0.561234567], joints: { hinge: -0.123456789 } };
+    const task = resolveTask({
+      ...buildSandboxTask(ground, [], spec),
+      scene: { ...ground, objects: [leader, follower] },
+      episodes: [{ seed: 42 }, { seed: 43, poses: { [tool.name]: pose } }],
+    }, spec);
+    const extracted = extractSandboxObjects(task, 42);
+    const actual = instantiate(task, 42).scene.objects;
+    for (const [i, obj] of extracted.entries()) {
+      expect(obj.positionM).toEqual(actual[i].positionM);
+      expect(obj.yawRad).toBe(actual[i].yawRad ?? 0);
+    }
+    expect(extracted[0].positionM).not.toEqual(leader.positionM);
+    expect(extracted[1].jitterWith).toBe(tool.name);
+    expect(extractSandboxObjects(task, 43)[0]).toEqual({ name: tool.name, ...pose, yawRad: 0 });
+    expect(extractSandboxObjects(task, 99)[0]).toEqual({ ...tilted, rollRad: leader.rollRad, pitchRad: leader.pitchRad });
+    expect(toPlacement(extracted[0])).toEqual(extracted[0]);
+    expect(toPlacement({ ...tilted, yawRad: 1e-8 }).yawRad).toBe(1e-8);
+    expect(toPlacement({ ...tilted, yawRad: 1e-9 }).yawRad).toBeUndefined();
+    expect(extractSandboxObjects(buildSandboxTask(ground, extracted, spec), 0)).toEqual(extracted);
+  });
+
+  test('keeps a sub-micrometer gap valid at the checkStart boundary', async () => {
+    const spec = await localManifest();
+    const objects: SandboxObject[] = [
+      { name: 'blue_block', positionM: [0.5, 0, 0.525], yawRad: 0 },
+      { name: 'red_block', positionM: [0.55002499, 0, 0.525], yawRad: 0.001 },
+    ];
+    expect(validateSandboxObjects(objects, spec, ground).ok).toBe(true);
+    const rounded: SandboxObject = { ...objects[1], positionM: [0.55, 0, 0.525] };
+    expect(validateSandboxObjects([objects[0], rounded], spec, ground).ok).toBe(false);
+  });
+
+  test('checks rotated spans in shallow trays and preserves unrelated overlapping groups', async () => {
+    const base = await localManifest();
+    const tray: WorkcellObjectEntry = {
+      name: 'tray', massKg: 0.1, color: '#123456',
+      boundsM: [[-0.05, -0.05, 0], [0.05, 0.05, 0.02]],
+      interiorM: [[-0.03, -0.03, 0.005], [0.03, 0.03, 0.02]],
+    };
+    const spec = { ...base, objects: [...base.objects, tray] };
+    const objects: SandboxObject[] = [
+      { name: tray.name, positionM: [0.5, 0, 0.5], yawRad: 0 },
+      { name: 'blue_block', positionM: [0.7, 0, 0.525], yawRad: Math.PI / 4 },
+    ];
+    expect(placeInsideContainer('blue_block', tray.name, objects, spec, ground).ok).toBe(false);
+    objects[1].yawRad = 0;
+    objects.push(
+      { name: 'red_block', positionM: [0.8, 0, 0.525], yawRad: 0 },
+      { name: 'green_block', positionM: [0.8, 0, 0.56], yawRad: 0, jitterWith: 'red_block' },
+    );
+    const result = placeInsideContainer('blue_block', tray.name, objects, spec, ground);
+    expect(result.ok && result.objects[1].jitterWith).toBe(tray.name);
+    expect(result.ok && result.objects[3].jitterWith).toBe('red_block');
+
+    // A leader placed into a deep tray also carries its followers to the new floor.
+    tray.boundsM[1][2] = 0.12;
+    tray.interiorM![1][2] = 0.12;
+    const group = placeInsideContainer('red_block', tray.name, objects, spec, ground);
+    expect(group.ok && group.objects[3].positionM[0]).toBe(0.5);
+    expect(group.ok && group.objects[3].positionM[2]).toBeCloseTo(0.5655, 12);
+  });
+});
 
 describe('Scene Builder core & VLM composer', () => {
   test('lists catalog objects and places them collision-free on the tabletop', async () => {

@@ -600,6 +600,23 @@ summary = await inWorkbench(async (page) => {
     await page.locator('#stage').evaluate((node) => node.classList.contains('sb-dragging')),
     true,
   );
+  // A tiny motion must never preview. Cancellation must restore the displayed meshes as well as the task.
+  const orbitImage = async () => Bun.hash(await page.evaluate(() => window.ymir!.capture('orbit').png));
+  const beforePreview = await orbitImage();
+  await page.mouse.move(hitPoint.x + 1, hitPoint.y);
+  assert.equal(await orbitImage(), beforePreview, 'Sub-threshold motion changed the scene');
+  await page.mouse.up();
+  assert.equal(await orbitImage(), beforePreview);
+  await page.mouse.move(hitPoint.x, hitPoint.y);
+  await page.mouse.down();
+  await page.mouse.move(hitPoint.x + 80, hitPoint.y + 45);
+  assert.notEqual(await orbitImage(), beforePreview);
+  await page.locator('#canvas').dispatchEvent('pointercancel', { pointerId: 1 });
+  assert.equal(await page.locator('#stage').evaluate((node) => node.classList.contains('sb-dragging')), false);
+  assert.equal(await orbitImage(), beforePreview, 'Cancelled drag left a preview behind');
+  await page.mouse.up();
+  await page.mouse.move(hitPoint.x, hitPoint.y);
+  await page.mouse.down();
   await page.mouse.move(hitPoint.x + 80, hitPoint.y + 45, { steps: 5 });
   bridge!.send(
     JSON.stringify({

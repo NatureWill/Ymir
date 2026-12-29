@@ -7,10 +7,13 @@ import {
   extractSandboxObjects,
   findContainerUnder,
   findFreeSpot,
+  findFreeSpotForExisting,
   listCatalogObjects,
+  moveSandboxObject,
   objectFootprintOffsets,
   placeInsideContainer,
   restingZ,
+  rotateSandboxObject,
   validateSandboxObjects,
   type ObjectCategory,
   type SandboxObject,
@@ -120,12 +123,9 @@ export class SceneBuilderUI {
     this.composeAbort = undefined;
     if (this.composeTimer) clearInterval(this.composeTimer);
     this.composeTimer = undefined;
-    this.drag = undefined;
+    this.cancelDrag();
     this.draggingCatalogName = undefined;
-    const view = this.host.getView();
-    view.endObjectDrag();
-    view.setOrbitEnabled(true);
-    view.setSceneOverlay(undefined);
+    this.host.getView().setSceneOverlay(undefined);
     el('scene-builder-pane').hidden = true;
     el('task-pane').hidden = false;
     el('sb-stage-bar').hidden = true;
@@ -149,10 +149,14 @@ export class SceneBuilderUI {
     this.renderStageBar();
   }
 
-  private radiusOf(name: string, yawRad = 0): number {
+  private groupNames(name: string): string[] {
+    return [name, ...this.objects.filter((o) => o.jitterWith === name).map((o) => o.name)];
+  }
+
+  private radiusOf(name: string, yawRad = 0, rollRad?: number, pitchRad?: number): number {
     const entry = this.host.getSpec().objects.find((o) => o.name === name);
     if (!entry) return 0.05;
-    const fp = objectFootprintOffsets(entry, yawRad);
+    const fp = objectFootprintOffsets(entry, yawRad, rollRad, pitchRad);
     return Math.hypot(fp.maxX - fp.minX, fp.maxY - fp.minY) * 0.5 + 0.014;
   }
 
@@ -200,7 +204,7 @@ export class SceneBuilderUI {
     view.setSceneOverlay({
       name: obj.name,
       positionM: obj.positionM,
-      radiusM: this.radiusOf(obj.name, obj.yawRad),
+      radiusM: this.radiusOf(obj.name, obj.yawRad, obj.rollRad, obj.pitchRad),
       yawRad: obj.yawRad,
       valid: true,
     });
@@ -218,58 +222,26 @@ export class SceneBuilderUI {
     const entry = spec.objects.find((o) => o.name === name);
     if (!entry) return;
 
-    // If already on the table, move it if dropped at a specific spot, otherwise just select it.
-    if (this.objects.some((o) => o.name === name)) {
-      if (!preferredXY) {
-        this.selectObject(name);
-        return;
-      }
-      const container = findContainerUnder(name, preferredXY[0], preferredXY[1], this.objects, spec);
-      if (container) {
-        const res = placeInsideContainer(name, container, this.objects, spec, this.ground);
-        if (res.ok) {
-          this.objects = res.objects;
-          this.selectedName = name;
-          this.setStatus('');
-          void this.commitLive();
-          return;
-        }
-      }
-      const others = this.objects.filter((o) => o.name !== name);
-      const prev = this.objects.find((o) => o.name === name)!;
-      const spot = findFreeSpot(entry, others, spec, this.ground, preferredXY, prev.yawRad);
-      if (!spot) {
-        this.setStatus(this.host.t('sbNoSpace'), 'error');
-        return;
-      }
-      this.objects = [...others, { ...prev, positionM: spot.positionM, jitterWith: undefined }];
-      this.selectedName = name;
-      this.setStatus('');
-      void this.commitLive();
+    const existing = this.objects.some((o) => o.name === name);
+    if (existing && !preferredXY) {
+      this.selectObject(name);
       return;
     }
 
-    // Check if dropped straight onto an existing container on the table.
-    if (preferredXY) {
-      const container = findContainerUnder(name, preferredXY[0], preferredXY[1], this.objects, spec);
-      if (container) {
-        const res = placeInsideContainer(name, container, this.objects, spec, this.ground);
-        if (res.ok) {
-          this.objects = res.objects;
-          this.selectedName = name;
-          this.setStatus('');
-          void this.commitLive();
-          return;
-        }
+    let next = preferredXY && this.containerAt(name, preferredXY)?.objects;
+    if (!next) {
+      if (existing && preferredXY) {
+        next = findFreeSpotForExisting(this.objects, name, preferredXY, spec, this.ground);
+      } else {
+        const spot = findFreeSpot(entry, this.objects, spec, this.ground, preferredXY);
+        if (spot) next = [...this.objects, spot];
       }
     }
-
-    const spot = findFreeSpot(entry, this.objects, spec, this.ground, preferredXY);
-    if (!spot) {
+    if (!next) {
       this.setStatus(this.host.t('sbNoSpace'), 'error');
       return;
     }
-    this.objects = [...this.objects, spot];
+    this.objects = next;
     this.selectedName = name;
     this.setStatus('');
     void this.commitLive();
@@ -285,39 +257,23 @@ export class SceneBuilderUI {
   }
 
   private rotateSelected(deltaDeg: number) {
-    if (!this.selectedName) return;
-    const spec = this.host.getSpec();
     const obj = this.objects.find((o) => o.name === this.selectedName);
-    const entry = spec.objects.find((o) => o.name === this.selectedName);
-    if (!obj || !entry) return;
+    if (!obj) return;
     const nextYaw = obj.yawRad + (deltaDeg * Math.PI) / 180;
-    const [cx, cy] = clampXYToTable(entry, obj.positionM[0], obj.positionM[1], this.ground, nextYaw);
-    const next = this.objects.map((o) =>
-      o.name === obj.name ? { ...o, positionM: [cx, cy, o.positionM[2]] as Vec3, yawRad: Math.round(nextYaw * 1e4) / 1e4 } : o,
-    );
-    const check = validateSandboxObjects(next, spec, this.ground);
-    if (!check.ok) {
-      this.setStatus(check.error, 'error');
-      return;
-    }
-    this.objects = next;
-    this.setStatus('');
-    void this.commitLive();
+    const next = rotateSandboxObject(this.objects, obj.name, nextYaw, this.host.getSpec(), this.ground, { clampXY: true });
+    if (next) this.applyTransform(next.objects);
   }
 
   private nudgeSelected(dx: number, dy: number) {
-    if (!this.selectedName) return;
-    const spec = this.host.getSpec();
     const obj = this.objects.find((o) => o.name === this.selectedName);
-    const entry = spec.objects.find((o) => o.name === this.selectedName);
-    if (!obj || !entry) return;
-    const { tableTopM } = tableOf(this.ground);
-    const [cx, cy] = clampXYToTable(entry, obj.positionM[0] + dx, obj.positionM[1] + dy, this.ground, obj.yawRad);
-    const z = restingZ(entry, tableTopM, obj.yawRad, obj.rollRad, obj.pitchRad);
-    const next = this.objects.map((o) =>
-      o.name === obj.name ? { ...o, positionM: [cx, cy, z] as Vec3, jitterWith: undefined } : o,
-    );
-    const check = validateSandboxObjects(next, spec, this.ground);
+    if (!obj) return;
+    const xy: [number, number] = [obj.positionM[0] + dx, obj.positionM[1] + dy];
+    const next = moveSandboxObject(this.objects, obj.name, xy, this.host.getSpec(), this.ground, { detachFromGroup: true });
+    if (next) this.applyTransform(next.objects);
+  }
+
+  private applyTransform(next: SandboxObject[]) {
+    const check = validateSandboxObjects(next, this.host.getSpec(), this.ground);
     if (!check.ok) {
       this.setStatus(check.error, 'error');
       return;
@@ -777,6 +733,103 @@ export class SceneBuilderUI {
     );
   }
 
+  private containerAt(name: string, [x, y]: [number, number], objects = this.objects) {
+    const spec = this.host.getSpec();
+    const target = findContainerUnder(name, x, y, this.objects, spec);
+    if (!target) return;
+    const result = placeInsideContainer(name, target, objects, spec, this.ground);
+    if (result.ok) return { target, objects: result.objects };
+  }
+
+  private previewPlacement(obj: SandboxObject, objects: SandboxObject[], xy: [number, number], dragging: boolean) {
+    const target = this.containerAt(obj.name, xy, objects)?.target;
+    const container = target && this.objects.find((o) => o.name === target);
+    const valid = validateSandboxObjects(objects, this.host.getSpec(), this.ground).ok || Boolean(container);
+    this.host.getView().setSceneOverlay({
+      name: dragging ? obj.name : undefined,
+      positionM: obj.positionM,
+      radiusM: this.radiusOf(obj.name, obj.yawRad, obj.rollRad, obj.pitchRad),
+      yawRad: obj.yawRad,
+      valid,
+      ...(container && {
+        containerTarget: {
+          positionM: container.positionM,
+          radiusM: this.radiusOf(container.name, container.yawRad, container.rollRad, container.pitchRad),
+        },
+      }),
+    });
+    return { target, valid };
+  }
+
+  private previewMove(drag: Extract<DragSession, { kind: 'move' }>, xy: [number, number]) {
+    const next = moveSandboxObject(this.objects, drag.name, xy, this.host.getSpec(), this.ground, {
+      yawRad: drag.currentYaw,
+      detachFromGroup: true,
+    });
+    if (!next) return;
+    drag.currentPos = next.moved.positionM;
+    const [x, y] = drag.currentPos;
+    const preview = this.previewPlacement(next.moved, next.objects, [x, y], true);
+    drag.containerTarget = preview.target;
+    drag.valid = preview.valid;
+    const view = this.host.getView();
+    view.previewObjectDrag(this.groupNames(drag.name), drag.originPos, drag.currentPos, drag.currentYaw - drag.originYaw);
+  }
+
+  private endDrag(revert: boolean) {
+    if (!this.drag) return;
+    const { pointerId } = this.drag;
+    this.drag = undefined;
+    const canvas = el('canvas');
+    if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+    const view = this.host.getView();
+    view.endObjectDrag(revert);
+    view.setOrbitEnabled(true);
+    el('stage').classList.remove('sb-dragging');
+  }
+
+  private cancelDrag() {
+    if (!this.drag) return;
+    this.endDrag(true);
+    this.syncOverlay();
+  }
+
+  private finishDrag() {
+    const drag = this.drag;
+    if (!drag) return;
+    if (this.host.isLocked()) return this.cancelDrag();
+    const spec = this.host.getSpec();
+    let next: SandboxObject[] | undefined;
+    if (drag.kind === 'yaw') {
+      if (!drag.valid || Math.abs(drag.currentYaw - drag.originYaw) <= 1e-4) return this.cancelDrag();
+      next = rotateSandboxObject(this.objects, drag.name, drag.currentYaw, spec, this.ground)?.objects;
+      if (!next || !validateSandboxObjects(next, spec, this.ground).ok) return this.cancelDrag();
+    } else {
+      if (!drag.moved) return this.cancelDrag();
+      const [x, y] = drag.currentPos;
+      const candidate = moveSandboxObject(this.objects, drag.name, [x, y], spec, this.ground, {
+        yawRad: drag.currentYaw,
+        detachFromGroup: true,
+      });
+      if (drag.containerTarget && candidate) {
+        // The wheel may have changed the item's yaw since pointerdown.
+        const res = placeInsideContainer(drag.name, drag.containerTarget, candidate.objects, spec, this.ground);
+        if (res.ok) next = res.objects;
+      }
+      if (!next && candidate && validateSandboxObjects(candidate.objects, spec, this.ground).ok) next = candidate.objects;
+      next ??= findFreeSpotForExisting(this.objects, drag.name, [x, y], spec, this.ground, drag.currentYaw);
+      if (!next) {
+        this.cancelDrag();
+        this.setStatus(this.host.t('sbOverlapReverted'), 'error');
+        return;
+      }
+    }
+    this.endDrag(false);
+    this.objects = next;
+    this.setStatus('');
+    void this.commitLive();
+  }
+
   private bindEvents() {
     el('sb-back').addEventListener('click', () => this.close(true));
     el('sb-clear').addEventListener('click', () => {
@@ -915,22 +968,16 @@ export class SceneBuilderUI {
       const pt = view.pickTablePoint(e.clientX, e.clientY);
       const entry = spec.objects.find((o) => o.name === this.draggingCatalogName);
       if (!pt || !entry) return;
-      const [cx, cy] = clampXYToTable(entry, pt[0], pt[1], this.ground, 0);
-      const container = findContainerUnder(entry.name, cx, cy, this.objects, spec);
-      const containerObj = container ? this.objects.find((o) => o.name === container) : undefined;
-      const others = this.objects.filter((o) => o.name !== entry.name);
-      const z = restingZ(entry, tableOf(this.ground).tableTopM, 0);
-      const valid =
-        Boolean(containerObj) ||
-        validateSandboxObjects([...others, { name: entry.name, positionM: [cx, cy, z], yawRad: 0 }], spec, this.ground).ok;
-      view.setSceneOverlay({
-        positionM: [cx, cy, z],
-        radiusM: this.radiusOf(entry.name, 0),
-        valid,
-        ...(containerObj && {
-          containerTarget: { positionM: containerObj.positionM, radiusM: this.radiusOf(containerObj.name, containerObj.yawRad) },
-        }),
-      });
+      const xy: [number, number] = [pt[0], pt[1]];
+      const next = moveSandboxObject(this.objects, entry.name, xy, spec, this.ground, { detachFromGroup: true });
+      if (next) {
+        this.previewPlacement(next.moved, next.objects, xy, false);
+      } else {
+        const [x, y] = clampXYToTable(entry, pt[0], pt[1], this.ground);
+        const z = restingZ(entry, tableOf(this.ground).tableTopM);
+        const obj: SandboxObject = { name: entry.name, positionM: [x, y, z], yawRad: 0 };
+        this.previewPlacement(obj, [...this.objects, obj], xy, false);
+      }
     });
     stage.addEventListener('dragleave', (e) => {
       if (!this.active || !this.draggingCatalogName) return;
@@ -951,7 +998,7 @@ export class SceneBuilderUI {
     canvas.addEventListener(
       'pointerdown',
       (e) => {
-        if (!this.active || e.button !== 0 || this.host.isLocked()) return;
+        if (!this.active || this.drag || e.button !== 0 || this.host.isLocked()) return;
         const view = this.host.getView();
         const hit = view.pickSceneTarget(e.clientX, e.clientY);
         if (!hit) {
@@ -964,7 +1011,7 @@ export class SceneBuilderUI {
         e.stopImmediatePropagation();
         canvas.setPointerCapture(e.pointerId);
         view.setOrbitEnabled(false);
-        view.beginObjectDrag(obj.name);
+        view.beginObjectDrag(this.groupNames(obj.name));
         this.selectedName = obj.name;
         this.renderPlacedList();
         this.renderStageBar();
@@ -1020,68 +1067,33 @@ export class SceneBuilderUI {
         e.preventDefault();
         e.stopImmediatePropagation();
         const pt = view.pickTablePoint(e.clientX, e.clientY);
-        const entry = spec.objects.find((o) => o.name === this.drag!.name);
-        if (!pt || !entry) return;
-
-        if (this.drag.kind === 'yaw') {
-          const rawYaw = Math.atan2(pt[1] - this.drag.originPos[1], pt[0] - this.drag.originPos[0]);
+        if (!pt) return;
+        const drag = this.drag;
+        if (drag.kind === 'yaw') {
+          const rawYaw = Math.atan2(pt[1] - drag.originPos[1], pt[0] - drag.originPos[0]);
           const step = e.shiftKey ? Math.PI / 180 : Math.PI / 12;
           const snapped = Math.round(rawYaw / step) * step;
-          this.drag.currentYaw = snapped;
-          const next = this.objects.map((o) =>
-            o.name === this.drag!.name ? { ...o, yawRad: Math.round(snapped * 1e4) / 1e4 } : o,
-          );
-          this.drag.valid = validateSandboxObjects(next, spec, this.ground).ok;
-          view.previewObjectDrag(this.drag.name, this.drag.originPos, this.drag.originPos, snapped - this.drag.originYaw);
+          const next = rotateSandboxObject(this.objects, drag.name, snapped, spec, this.ground, { clampXY: false });
+          if (!next) return;
+          drag.currentYaw = snapped;
+          drag.valid = validateSandboxObjects(next.objects, spec, this.ground).ok;
+          const obj = next.rotated;
+          view.previewObjectDrag(this.groupNames(drag.name), drag.originPos, obj.positionM, snapped - drag.originYaw);
           view.setSceneOverlay({
-            name: this.drag.name,
-            positionM: this.drag.originPos,
-            radiusM: this.radiusOf(this.drag.name, snapped),
+            name: drag.name,
+            positionM: obj.positionM,
+            radiusM: this.radiusOf(obj.name, snapped, obj.rollRad, obj.pitchRad),
             yawRad: snapped,
-            valid: this.drag.valid,
+            valid: drag.valid,
           });
           return;
         }
 
-        const rawX = pt[0] + this.drag.grabOffset[0];
-        const rawY = pt[1] + this.drag.grabOffset[1];
-        const [cx, cy] = clampXYToTable(entry, rawX, rawY, this.ground, this.drag.currentYaw);
-        const { tableTopM } = tableOf(this.ground);
-        const z = restingZ(entry, tableTopM, this.drag.currentYaw);
-        this.drag.currentPos = [cx, cy, z];
-        this.drag.moved =
-          this.drag.moved ||
-          Math.hypot(cx - this.drag.originPos[0], cy - this.drag.originPos[1]) > 0.004;
-
-        const container = findContainerUnder(this.drag.name, cx, cy, this.objects, spec);
-        const containerObj = container ? this.objects.find((o) => o.name === container) : undefined;
-        this.drag.containerTarget = container;
-
-        const next = this.objects.map((o) =>
-          o.name === this.drag!.name
-            ? { ...o, positionM: this.drag!.kind === 'move' ? this.drag!.currentPos : o.positionM, yawRad: this.drag!.currentYaw, jitterWith: undefined }
-            : o,
-        );
-        this.drag.valid = Boolean(containerObj) || validateSandboxObjects(next, spec, this.ground).ok;
-        view.previewObjectDrag(
-          this.drag.name,
-          this.drag.originPos,
-          this.drag.currentPos,
-          this.drag.currentYaw - this.drag.originYaw,
-        );
-        view.setSceneOverlay({
-          name: this.drag.name,
-          positionM: this.drag.currentPos,
-          radiusM: this.radiusOf(this.drag.name, this.drag.currentYaw),
-          yawRad: this.drag.currentYaw,
-          valid: this.drag.valid,
-          ...(containerObj && {
-            containerTarget: {
-              positionM: containerObj.positionM,
-              radiusM: this.radiusOf(containerObj.name, containerObj.yawRad),
-            },
-          }),
-        });
+        const rawX = pt[0] + drag.grabOffset[0];
+        const rawY = pt[1] + drag.grabOffset[1];
+        drag.moved ||= Math.hypot(rawX - drag.originPos[0], rawY - drag.originPos[1]) > 0.004;
+        if (!drag.moved) return;
+        this.previewMove(drag, [rawX, rawY]);
       },
       true,
     );
@@ -1096,141 +1108,40 @@ export class SceneBuilderUI {
         const delta = (e.deltaY > 0 ? -1 : 1) * (e.shiftKey ? Math.PI / 36 : Math.PI / 12);
         this.drag.currentYaw += delta;
         this.drag.moved = true;
-        const view = this.host.getView();
-        const spec = this.host.getSpec();
-        const next = this.objects.map((o) =>
-          o.name === this.drag!.name
-            ? { ...o, positionM: this.drag!.kind === 'move' ? this.drag!.currentPos : o.positionM, yawRad: this.drag!.currentYaw, jitterWith: undefined }
-            : o,
-        );
-        this.drag.valid = Boolean(this.drag.containerTarget) || validateSandboxObjects(next, spec, this.ground).ok;
-        view.previewObjectDrag(
-          this.drag.name,
-          this.drag.originPos,
-          this.drag.currentPos,
-          this.drag.currentYaw - this.drag.originYaw,
-        );
-        view.setSceneOverlay({
-          name: this.drag.name,
-          positionM: this.drag.currentPos,
-          radiusM: this.radiusOf(this.drag.name, this.drag.currentYaw),
-          yawRad: this.drag.currentYaw,
-          valid: this.drag.valid,
-        });
+        this.previewMove(this.drag, [this.drag.currentPos[0], this.drag.currentPos[1]]);
       },
       { capture: true, passive: false },
     );
 
-    const finishDrag = (e: PointerEvent) => {
-      if (!this.drag || e.pointerId !== this.drag.pointerId) return;
-      const drag = this.drag;
-      this.drag = undefined;
-      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      const view = this.host.getView();
-      const spec = this.host.getSpec();
-      if (this.host.isLocked()) {
-        view.previewObjectDrag(drag.name, drag.originPos, drag.originPos, 0);
-        view.endObjectDrag();
-        view.setOrbitEnabled(true);
-        stage.classList.remove('sb-dragging');
-        this.syncOverlay();
-        return;
-      }
-      view.endObjectDrag();
-      view.setOrbitEnabled(true);
-      stage.classList.remove('sb-dragging');
-
-      if (drag.kind === 'yaw') {
-        if (drag.valid && Math.abs(drag.currentYaw - drag.originYaw) > 1e-4) {
-          this.objects = this.objects.map((o) =>
-            o.name === drag.name ? { ...o, yawRad: Math.round(drag.currentYaw * 1e4) / 1e4 } : o,
-          );
-          this.setStatus('');
-          void this.commitLive();
-        } else {
-          void this.commitLive();
-        }
-        return;
-      }
-
-      if (!drag.moved) {
-        this.syncOverlay();
-        return;
-      }
-
-      if (drag.containerTarget) {
-        const res = placeInsideContainer(drag.name, drag.containerTarget, this.objects, spec, this.ground);
-        if (res.ok) {
-          this.objects = res.objects;
-          this.setStatus('');
-          void this.commitLive();
-          return;
-        }
-      }
-
-      const next = this.objects.map((o) =>
-        o.name === drag.name
-          ? {
-              ...o,
-              positionM: drag.currentPos,
-              yawRad: Math.round(drag.currentYaw * 1e4) / 1e4,
-              jitterWith: undefined,
-            }
-          : o,
-      );
-      if (validateSandboxObjects(next, spec, this.ground).ok) {
-        this.objects = next;
-        this.setStatus('');
-      } else {
-        // Auto-snap to nearest free spot near release point if slightly colliding!
-        const entry = spec.objects.find((o) => o.name === drag.name);
-        const others = this.objects.filter((o) => o.name !== drag.name);
-        const spot = entry ? findFreeSpot(entry, others, spec, this.ground, [drag.currentPos[0], drag.currentPos[1]], drag.currentYaw) : undefined;
-        if (spot) {
-          this.objects = [...others, spot];
-          this.setStatus('');
-        } else {
-          this.setStatus(this.host.t('sbOverlapReverted'), 'error');
-        }
-      }
-      void this.commitLive();
+    canvas.addEventListener('pointerup', (e) => {
+      if (e.pointerId === this.drag?.pointerId) this.finishDrag();
+    }, true);
+    const cancel = (e: PointerEvent) => {
+      if (e.pointerId === this.drag?.pointerId) this.cancelDrag();
     };
-    canvas.addEventListener('pointerup', finishDrag, true);
-    canvas.addEventListener('pointercancel', finishDrag, true);
+    canvas.addEventListener('pointercancel', cancel, true);
+    canvas.addEventListener('lostpointercapture', cancel, true);
 
+    // Capture editor shortcuts before the Workbench's Teleop key handler.
     window.addEventListener('keydown', (e) => {
-      if (!this.active || this.host.isLocked()) return;
+      if (!this.active || this.drag || this.host.isLocked() || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+      const step = e.shiftKey ? 0.002 : 0.01;
       if (e.key === 'Escape') {
         if (this.selectedName) this.selectObject(undefined);
         else this.close(true);
-        return;
-      }
-      if (!this.selectedName) return;
-      const step = e.shiftKey ? 0.002 : 0.01;
-      if (e.key === 'q' || e.key === 'Q') {
-        e.preventDefault();
-        this.rotateSelected(e.shiftKey ? 5 : 15);
-      } else if (e.key === 'e' || e.key === 'E') {
-        e.preventDefault();
-        this.rotateSelected(e.shiftKey ? -5 : -15);
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
-        this.removeObject(this.selectedName);
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        this.nudgeSelected(step, 0);
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        this.nudgeSelected(-step, 0);
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        this.nudgeSelected(0, step);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        this.nudgeSelected(0, -step);
-      }
-    });
+      } else if (!this.selectedName) return;
+      else if (e.key === 'q' || e.key === 'Q') this.rotateSelected(e.shiftKey ? 5 : 15);
+      else if (e.key === 'e' || e.key === 'E') this.rotateSelected(e.shiftKey ? -5 : -15);
+      else if (e.key === 'Delete' || e.key === 'Backspace') this.removeObject(this.selectedName);
+      else if (e.key === 'ArrowUp') this.nudgeSelected(step, 0);
+      else if (e.key === 'ArrowDown') this.nudgeSelected(-step, 0);
+      else if (e.key === 'ArrowLeft') this.nudgeSelected(0, step);
+      else if (e.key === 'ArrowRight') this.nudgeSelected(0, -step);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
   }
 }
