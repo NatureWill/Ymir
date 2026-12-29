@@ -2,123 +2,34 @@
   "arm": {
     "servo": {
       "source": "Both ROKAE AR5-5-08 arms, J1-J7. stiffnessNmPerRad matches the nominal joint-impedance stiffness profile. Each servo is damped at dampingRatio against its stiffness and joint-space inertia at Home (armature included), matching identified second-order command-to-position responses (effective damping ratios ~0.41-0.57). armatureKgM2 is a nominal simulator estimate.",
-      "stiffnessNmPerRad": [
-        400.0,
-        400.0,
-        300.0,
-        375.0,
-        150.0,
-        150.0,
-        120.0
-      ],
+      "stiffnessNmPerRad": [400.0, 400.0, 300.0, 375.0, 150.0, 150.0, 120.0],
       "dampingRatio": 0.5,
       "armatureKgM2": 0.04
     },
     "controlLimits": {
       "source": "Joint-impedance control-limit profile for ROKAE AR5-5-08: controller position limits of J1-J7 and the four half-spaces of the J6/J7 coupled polygon 41|J6| + 37|J7| <= 4273 degrees, both inset by forceMotionInsetDeg to form the driver admission envelope.",
       "positionJointLimitsDeg": [
-        [
-          -178.0,
-          178.0
-        ],
-        [
-          -120.0,
-          120.0
-        ],
-        [
-          -178.0,
-          178.0
-        ],
-        [
-          -60.0,
-          145.0
-        ],
-        [
-          -178.0,
-          178.0
-        ],
-        [
-          -60.0,
-          60.0
-        ],
-        [
-          -90.0,
-          90.0
-        ]
+        [-178.0, 178.0],
+        [-120.0, 120.0],
+        [-178.0, 178.0],
+        [-60.0, 145.0],
+        [-178.0, 178.0],
+        [-60.0, 60.0],
+        [-90.0, 90.0]
       ],
       "coupledConstraintsDeg": [
-        {
-          "coefficients": [
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            41.0,
-            37.0
-          ],
-          "upperBoundDeg": 4273.0
-        },
-        {
-          "coefficients": [
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            41.0,
-            -37.0
-          ],
-          "upperBoundDeg": 4273.0
-        },
-        {
-          "coefficients": [
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            -41.0,
-            37.0
-          ],
-          "upperBoundDeg": 4273.0
-        },
-        {
-          "coefficients": [
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            -41.0,
-            -37.0
-          ],
-          "upperBoundDeg": 4273.0
-        }
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, 41.0, 37.0], "upperBoundDeg": 4273.0 },
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, 41.0, -37.0], "upperBoundDeg": 4273.0 },
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, -41.0, 37.0], "upperBoundDeg": 4273.0 },
+        { "coefficients": [0.0, 0.0, 0.0, 0.0, 0.0, -41.0, -37.0], "upperBoundDeg": 4273.0 }
       ],
       "forceMotionInsetDeg": 7.5
     },
     "home": {
       "source": "Canonical ROKAE-convention J1-J7 reset posture of each arm, recorded as each arm joint's home in the workcell manifest.",
       "positionsDeg": {
-        "left": [
-          90.0,
-          90.0,
-          -90.0,
-          90.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        "right": [
-          -90.0,
-          90.0,
-          90.0,
-          90.0,
-          0.0,
-          0.0,
-          0.0
-        ]
+        "left": [90.0, 90.0, -90.0, 90.0, 0.0, 0.0, 0.0],
+        "right": [-90.0, 90.0, 90.0, 90.0, 0.0, 0.0, 0.0]
       }
     },
     "tracker": {
@@ -128,52 +39,26 @@
         "segmentS": 0.03333333333333333,
         "responseTimeS": 0.015,
         "dampingRatio": 1.1,
-        "velocityRadS": [
-          2.0,
-          2.0,
-          2.5,
-          2.5,
-          2.5,
-          2.5,
-          2.5
-        ],
-        "accelerationRadS2": [
-          80.0,
-          80.0,
-          90.0,
-          80.0,
-          80.0,
-          120.0,
-          120.0
-        ],
-        "jerkRadS3": [
-          8000.0,
-          8000.0,
-          16000.0,
-          16000.0,
-          24000.0,
-          24000.0,
-          24000.0
-        ],
+        "velocityRadS": [2.0, 2.0, 2.5, 2.5, 2.5, 2.5, 2.5],
+        "accelerationRadS2": [80.0, 80.0, 90.0, 80.0, 80.0, 120.0, 120.0],
+        "jerkRadS3": [8000.0, 8000.0, 16000.0, 16000.0, 24000.0, 24000.0, 24000.0],
         "eefAngularVelocityRadS": 4.0
       }
     }
   },
   "hand": {
     "servo": {
-      "source": "Both Wuji Hand 2.2 hands, every joint. The v2 MIT command carries position and velocity with zero feedforward torque. stiffnessNmPerRad is the nominal simulator position gain, and velocity damping preserves the mitKd:mitKp ratio.",
+      "source": "Both Wuji Hand 2.1 hands, every joint. The v2 MIT command carries position and velocity with zero feedforward torque. stiffnessNmPerRad is the nominal simulator position gain, and velocity damping preserves the mitKd:mitKp ratio. armatureKgM2 is a nominal simulator estimate.",
       "stiffnessNmPerRad": 2.0,
       "mitKp": 5.0,
-      "mitKd": 0.1
+      "mitKd": 0.1,
+      "armatureKgM2": 0.0008
     },
     "tracker": {
-      "source": "Wuji Hand 2.2 stream tracker profile (30 Hz target segments, 250 Hz wuji-v2-mit@1 command execution).",
+      "source": "Wuji Hand 2.1 stream tracker profile (30 Hz target segments, 250 Hz wuji-v2-mit@1 command execution).",
       "profile": {
         "algorithm": "stream_tracker_v3",
-        "execution": {
-          "id": "wuji-v2-mit@1",
-          "commandHz": 250
-        },
+        "execution": { "id": "wuji-v2-mit@1", "commandHz": 250 },
         "segmentS": 0.03333333333333333,
         "responseTimeS": 0.012,
         "dampingRatio": 1.1,
@@ -181,438 +66,42 @@
         "accelerationRadS2": 200.0,
         "jerkRadS3": 48000.0
       }
-    },
-    "losses": {
-      "source": "Per-joint passive viscous damping, Coulomb frictionloss, and rotor armature for all 40 Wuji Hand 2.2 joints, adapted from wuji-technology/wuji-mjlab (Apache-2.0; hand_joint_losses.csv).",
-      "joints": {
-        "r_thumb_cmc_flex": {
-          "dampingNmSPerRad": 0.002691505,
-          "frictionlossNm": 0.036735543,
-          "armatureKgM2": 0.0001457162
-        },
-        "r_thumb_cmc_abd": {
-          "dampingNmSPerRad": 0.0042812198,
-          "frictionlossNm": 0.0342266392,
-          "armatureKgM2": 0.0001366389
-        },
-        "r_thumb_mcp": {
-          "dampingNmSPerRad": 0.0014135711,
-          "frictionlossNm": 0.0187921182,
-          "armatureKgM2": 0.0001273553
-        },
-        "r_thumb_ip": {
-          "dampingNmSPerRad": 0.0005131806,
-          "frictionlossNm": 0.0122545518,
-          "armatureKgM2": 8.768902e-05
-        },
-        "r_index_finger_mcp_flex": {
-          "dampingNmSPerRad": 0.0010510923,
-          "frictionlossNm": 0.0377084683,
-          "armatureKgM2": 0.0001130474
-        },
-        "r_index_finger_mcp_abd": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0177932607,
-          "armatureKgM2": 5.127161e-05
-        },
-        "r_index_finger_pip": {
-          "dampingNmSPerRad": 0.0010302809,
-          "frictionlossNm": 0.0297927367,
-          "armatureKgM2": 4.843783e-05
-        },
-        "r_index_finger_dip": {
-          "dampingNmSPerRad": 6.63526e-05,
-          "frictionlossNm": 0.0161822467,
-          "armatureKgM2": 7.906193e-05
-        },
-        "r_middle_finger_mcp_flex": {
-          "dampingNmSPerRad": 0.0021587672,
-          "frictionlossNm": 0.035564484,
-          "armatureKgM2": 0.0002011048
-        },
-        "r_middle_finger_mcp_abd": {
-          "dampingNmSPerRad": 0.0008842859,
-          "frictionlossNm": 0.0240616629,
-          "armatureKgM2": 7.106655e-05
-        },
-        "r_middle_finger_pip": {
-          "dampingNmSPerRad": 0.0012610488,
-          "frictionlossNm": 0.0127755677,
-          "armatureKgM2": 6.054746e-05
-        },
-        "r_middle_finger_dip": {
-          "dampingNmSPerRad": 0.0001128493,
-          "frictionlossNm": 0.01091698,
-          "armatureKgM2": 5.659272e-05
-        },
-        "r_ring_finger_mcp_flex": {
-          "dampingNmSPerRad": 0.0014506542,
-          "frictionlossNm": 0.0528257763,
-          "armatureKgM2": 0.0001393897
-        },
-        "r_ring_finger_mcp_abd": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0266927477,
-          "armatureKgM2": 3.544108e-05
-        },
-        "r_ring_finger_pip": {
-          "dampingNmSPerRad": 0.0007149635,
-          "frictionlossNm": 0.0148677454,
-          "armatureKgM2": 5.233974e-05
-        },
-        "r_ring_finger_dip": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0215947297,
-          "armatureKgM2": 6.047948e-05
-        },
-        "r_pinky_mcp_flex": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0338251954,
-          "armatureKgM2": 9.706259e-05
-        },
-        "r_pinky_mcp_abd": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0261331247,
-          "armatureKgM2": 3.826054e-05
-        },
-        "r_pinky_pip": {
-          "dampingNmSPerRad": 0.0016246495,
-          "frictionlossNm": 0.0142008972,
-          "armatureKgM2": 4.664456e-05
-        },
-        "r_pinky_dip": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0129471168,
-          "armatureKgM2": 4.743778e-05
-        },
-        "l_thumb_cmc_flex": {
-          "dampingNmSPerRad": 0.002691505,
-          "frictionlossNm": 0.036735543,
-          "armatureKgM2": 0.0001457162
-        },
-        "l_thumb_cmc_abd": {
-          "dampingNmSPerRad": 0.0042812198,
-          "frictionlossNm": 0.0342266392,
-          "armatureKgM2": 0.0001366389
-        },
-        "l_thumb_mcp": {
-          "dampingNmSPerRad": 0.0014135711,
-          "frictionlossNm": 0.0187921182,
-          "armatureKgM2": 0.0001273553
-        },
-        "l_thumb_ip": {
-          "dampingNmSPerRad": 0.0005131806,
-          "frictionlossNm": 0.0122545518,
-          "armatureKgM2": 8.768902e-05
-        },
-        "l_index_finger_mcp_flex": {
-          "dampingNmSPerRad": 0.0010510923,
-          "frictionlossNm": 0.0377084683,
-          "armatureKgM2": 0.0001130474
-        },
-        "l_index_finger_mcp_abd": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0177932607,
-          "armatureKgM2": 5.127161e-05
-        },
-        "l_index_finger_pip": {
-          "dampingNmSPerRad": 0.0010302809,
-          "frictionlossNm": 0.0297927367,
-          "armatureKgM2": 4.843783e-05
-        },
-        "l_index_finger_dip": {
-          "dampingNmSPerRad": 6.63526e-05,
-          "frictionlossNm": 0.0161822467,
-          "armatureKgM2": 7.906193e-05
-        },
-        "l_middle_finger_mcp_flex": {
-          "dampingNmSPerRad": 0.0021587672,
-          "frictionlossNm": 0.035564484,
-          "armatureKgM2": 0.0002011048
-        },
-        "l_middle_finger_mcp_abd": {
-          "dampingNmSPerRad": 0.0008842859,
-          "frictionlossNm": 0.0240616629,
-          "armatureKgM2": 7.106655e-05
-        },
-        "l_middle_finger_pip": {
-          "dampingNmSPerRad": 0.0012610488,
-          "frictionlossNm": 0.0127755677,
-          "armatureKgM2": 6.054746e-05
-        },
-        "l_middle_finger_dip": {
-          "dampingNmSPerRad": 0.0001128493,
-          "frictionlossNm": 0.01091698,
-          "armatureKgM2": 5.659272e-05
-        },
-        "l_ring_finger_mcp_flex": {
-          "dampingNmSPerRad": 0.0014506542,
-          "frictionlossNm": 0.0528257763,
-          "armatureKgM2": 0.0001393897
-        },
-        "l_ring_finger_mcp_abd": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0266927477,
-          "armatureKgM2": 3.544108e-05
-        },
-        "l_ring_finger_pip": {
-          "dampingNmSPerRad": 0.0007149635,
-          "frictionlossNm": 0.0148677454,
-          "armatureKgM2": 5.233974e-05
-        },
-        "l_ring_finger_dip": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0215947297,
-          "armatureKgM2": 6.047948e-05
-        },
-        "l_pinky_mcp_flex": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0338251954,
-          "armatureKgM2": 9.706259e-05
-        },
-        "l_pinky_mcp_abd": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0261331247,
-          "armatureKgM2": 3.826054e-05
-        },
-        "l_pinky_pip": {
-          "dampingNmSPerRad": 0.0016246495,
-          "frictionlossNm": 0.0142008972,
-          "armatureKgM2": 4.664456e-05
-        },
-        "l_pinky_dip": {
-          "dampingNmSPerRad": 0.0,
-          "frictionlossNm": 0.0129471168,
-          "armatureKgM2": 4.743778e-05
-        }
-      }
     }
   },
   "finishes": {
-    "source": "Surface finishes (sRGB base color, roughness, metallic, optional base-color map, and optional normal map) for each drawn part of the robot in the Three.js renderer.",
+    "source": "Surface finishes (sRGB base color, roughness, metallic, and optional normal map) for each drawn part of the robot in the Three.js renderer.",
     "kinds": {
-      "arm_paint": {
-        "color": "#e2e1df",
-        "roughness": 0.44,
-        "metallic": 0
-      },
-      "shell_wordmark": {
-        "color": "#e2e1df",
-        "roughness": 0.44,
-        "metallic": 0,
-        "map": "wordmark"
-      },
-      "wrist_mount": {
-        "color": "#1f2123",
-        "roughness": 0.54,
-        "metallic": 0.08
-      },
-      "wrist_flange": {
-        "color": "#1f2123",
-        "roughness": 0.46,
-        "metallic": 0.18
-      },
-      "wrist_bracket": {
-        "color": "#1d1e21",
-        "roughness": 0.5,
-        "metallic": 0.12
-      },
-      "wrist_spacer": {
-        "color": "#90959b",
-        "roughness": 0.42,
-        "metallic": 0.65
-      },
-      "camera_ring": {
-        "color": "#1f2123",
-        "roughness": 0.45,
-        "metallic": 0.16
-      },
-      "camera_lens": {
-        "color": "#16181b",
-        "roughness": 0.2,
-        "metallic": 0.32
-      },
-      "visor_window": {
-        "color": "#1f222b",
-        "roughness": 0.14,
-        "metallic": 0.08
-      },
-      "visor_black": {
-        "color": "#2c303a",
-        "roughness": 0.42,
-        "metallic": 0.32
-      },
-      "visor_body": {
-        "color": "#4b4c55",
-        "roughness": 0.42,
-        "metallic": 0.32
-      },
-      "visor_bolts": {
-        "color": "#767e89",
-        "roughness": 0.35,
-        "metallic": 0.6
-      },
-      "visor_filter": {
-        "color": "#2c293e",
-        "roughness": 0.25,
-        "metallic": 0.25
-      },
-      "visor_rim": {
-        "color": "#818993",
-        "roughness": 0.32,
-        "metallic": 0.55
-      },
-      "visor_glass": {
-        "color": "#294d5f",
-        "roughness": 0.12,
-        "metallic": 0.15
-      },
-      "visor_pupil": {
-        "color": "#161f2d",
-        "roughness": 0.12,
-        "metallic": 0.1
-      },
-      "visor_projector": {
-        "color": "#6f909b",
-        "roughness": 0.32,
-        "metallic": 0.4
-      },
-      "visor_dot": {
-        "color": "#505561",
-        "roughness": 0.35,
-        "metallic": 0.35
-      },
-      "arm_cap": {
-        "color": "#d17d35",
-        "roughness": 0.3,
-        "metallic": 1
-      },
-      "glove_knit": {
-        "color": "#0d0d0d",
-        "roughness": 0.9,
-        "metallic": 0,
-        "normalMap": "knit"
-      },
-      "nail_plate": {
-        "color": "#dfe2e6",
-        "roughness": 0.18,
-        "metallic": 0.95
-      },
-      "nail_screw": {
-        "color": "#141417",
-        "roughness": 0.92,
-        "metallic": 0
-      },
-      "frame": {
-        "roughness": 0.47,
-        "metallic": 0.14
-      }
+      "arm_paint": { "color": "#e2e1df", "roughness": 0.44, "metallic": 0 },
+      "wrist_mount": { "color": "#1f2123", "roughness": 0.54, "metallic": 0.08 },
+      "wrist_flange": { "color": "#1f2123", "roughness": 0.46, "metallic": 0.18 },
+      "wrist_bracket": { "color": "#1d1e21", "roughness": 0.5, "metallic": 0.12 },
+      "wrist_spacer": { "color": "#90959b", "roughness": 0.42, "metallic": 0.65 },
+      "camera_ring": { "color": "#1f2123", "roughness": 0.45, "metallic": 0.16 },
+      "camera_lens": { "color": "#16181b", "roughness": 0.2, "metallic": 0.32 },
+      "arm_cap": { "color": "#d17d35", "roughness": 0.3, "metallic": 1 },
+      "glove_knit": { "color": "#0d0d0d", "roughness": 0.9, "metallic": 0, "normalMap": "knit" },
+      "nail_plate": { "color": "#dfe2e6", "roughness": 0.18, "metallic": 0.95 },
+      "nail_screw": { "color": "#141417", "roughness": 0.92, "metallic": 0 },
+      "frame": { "roughness": 0.47, "metallic": 0.14 }
     },
     "parts": [
-      [
-        "^arm[LR]_",
-        "arm_paint"
-      ],
-      [
-        "_demo_shell_body_front$",
-        "shell_wordmark"
-      ],
-      [
-        "_demo_shell_",
-        "arm_paint"
-      ],
-      [
-        "^(left|right)_step_part_00_",
-        "wrist_mount"
-      ],
-      [
-        "^(left_step_part_06|right_step_part_01)_",
-        "wrist_flange"
-      ],
-      [
-        "^(left_step_part_01|right_step_part_02)_",
-        "wrist_bracket"
-      ],
-      [
-        "^(left_step_part_02|right_step_part_03)_",
-        "camera_lens"
-      ],
-      [
-        "^(left_step_part_0[34]|right_step_part_0[45])_",
-        "camera_ring"
-      ],
-      [
-        "^(left_step_part_05|right_step_part_06)_",
-        "wrist_spacer"
-      ],
-      [
-        "_gemini336_window$",
-        "visor_window"
-      ],
-      [
-        "_gemini336_black(_seg1)?$",
-        "visor_black"
-      ],
-      [
-        "_gemini336_sensor_body(_seg1)?$",
-        "visor_body"
-      ],
-      [
-        "_gemini336_bolts$",
-        "visor_bolts"
-      ],
-      [
-        "_gemini336_filter$",
-        "visor_filter"
-      ],
-      [
-        "_gemini336_rim$",
-        "visor_rim"
-      ],
-      [
-        "_gemini336_glass$",
-        "visor_glass"
-      ],
-      [
-        "_gemini336_pupil$",
-        "visor_pupil"
-      ],
-      [
-        "_gemini336_projector$",
-        "visor_projector"
-      ],
-      [
-        "_gemini336_dot$",
-        "visor_dot"
-      ],
-      [
-        "_link6_cap$",
-        "arm_cap"
-      ],
-      [
-        "^[lr]_glove$",
-        "glove_knit"
-      ],
-      [
-        "_nail_plate$",
-        "nail_plate"
-      ],
-      [
-        "_nail_screw$",
-        "nail_screw"
-      ],
-      [
-        "^(torso_link|head_camera)_",
-        "frame"
-      ]
+      ["^AR5-5_08[LR]-", "arm_paint"],
+      ["^(left|right)_step_part_00_", "wrist_mount"],
+      ["^(left_step_part_06|right_step_part_01)_", "wrist_flange"],
+      ["^(left_step_part_01|right_step_part_02)_", "wrist_bracket"],
+      ["^(left_step_part_02|right_step_part_03)_", "camera_lens"],
+      ["^(left_step_part_0[34]|right_step_part_0[45])_", "camera_ring"],
+      ["^(left_step_part_05|right_step_part_06)_", "wrist_spacer"],
+      ["_link6_cap$", "arm_cap"],
+      ["^[lr]_glove$", "glove_knit"],
+      ["_nail_plate$", "nail_plate"],
+      ["_nail_screw$", "nail_screw"],
+      ["^(torso_link|head_camera)_", "frame"]
     ]
   },
   "drawn": {
-    "source": "Visual-only robot attachments beyond the URDF: dual-quaternion-skinned knitted gloves, fingertip dorsal plates and screws, and link-6 anodized end caps generated by scripts/build_drawn_parts.py, plus a woven-thread tangent-space normal map and the chest wordmark texture.",
+    "source": "Visual-only robot attachments beyond the URDF: dual-quaternion-skinned knitted gloves, fingertip dorsal plates and screws, and link-6 anodized end caps generated by scripts/build_drawn_parts.py, plus a woven-thread tangent-space normal map.",
     "parts": "hardware/rokae-wuji-drawn.npz",
-    "maps": {
-      "knit": "hardware/glove-knit-normal.png",
-      "wordmark": "hardware/n001-chest-logo.png"
-    }
+    "maps": { "knit": "hardware/glove-knit-normal.png" }
   }
 }

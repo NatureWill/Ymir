@@ -81,7 +81,7 @@ A task JSON (`schemaVersion: 1`) specifies `id`, `robot` (`"rokae-wuji"`), `scen
 The installation file [`assets/workcell.json`](../assets/workcell.json) defines `rokae-wuji@1` and its `nominal` station (`0.400 m` mount height, `0.500 m` tabletop height, controller `rokae-wuji-joint-pchip@1`). [`assets/robot.json`](../assets/robot.json) defines all arm and hand servo gains, coupled J6/J7 admission limits, 30 Hz / 250 Hz stream trackers, PBR surface `finishes`, and visual-only `drawn` parts (`ymir-drawn@1` dual-quaternion-skinned knitted gloves, dorsal nail plates/screws, link-6 caps, and woven-thread normal map).
 
 - **Visual-mesh split (`visuals.bin` & `parts.bin`)**: Non-colliding visual meshes are separated into `visuals.bin` (`ymir-visuals@1`) while `parts.bin` (`ymir-parts@1`) stores modular MJCF robot and object library parts for fast load-time scene composition in both Bun and the browser Worker.
-- **Four-piece colliding enclosure & Gemini 336 visor**: The four-panel torso/head enclosure (`2.06 kg` inertia, 80 convex collision hulls, and chest wordmark texture) and Orbbec Gemini 336 visor are built directly into the robot package so physics contact and Orbit, Head, and Wrist views stay consistent.
+- **Decorative N001 housing**: The operator Orbit view can optionally display the visual-only `N001` torso/head shell (`--housing` or the toolbar toggle). It has no collision geometry and is never rendered in Head or Wrist sensor observations.
 - **Viewport modes & overlays**: The Orbit view supports `webgpu` (default, with automatic fallback) and `webgl` with GTAO ambient occlusion, plus non-intrusive operator overlays (translucent command ghost, 4-limb tracking-lag activity lanes, and interactive joint gauges) that never enter policy camera exposures.
 
 ## Scenes
@@ -114,6 +114,6 @@ An early stop sets the recorded horizon to the final tick and includes its sampl
 
 ## Physical validation
 
-- **Wuji Hand 2.2 MIT execution (`wuji-v2-mit@1`)**: 250 Hz constrained third-order reference tracking with discrete braking bounds, MIT position-velocity servoing capped at URDF joint effort limits ([`src/robot/wuji.ts`](../src/robot/wuji.ts)), 10 tactile fingertip sensor pads (`*_tip_sensor_frame`), and per-joint passive damping, frictionloss, and armature calibration (`hand_joint_losses.csv`).
+- **Wuji Hand 2.1 MIT execution (`wuji-v2-mit@1`)**: 250 Hz constrained third-order reference tracking with discrete braking bounds and MIT position-velocity servoing capped at URDF joint effort limits ([`src/robot/wuji.ts`](../src/robot/wuji.ts)).
 - **Elliptic friction impedance (`impratio = 100`) & bilateral hand collision**: Prevents grasped objects from creeping under sustained tangential load while allowing natural slip above physical grip limits, with torsional fingertip contact (`condim 4`) and inter-hand collision enabled on `rokae-wuji@1`.
 - **Optional `--glove-grip` presets**: Configurable high-friction (`high`, `strong`, or custom `SLIDE,TORSION,ROLL`) `condim 6` hand-object contact presets recorded in `ymir-episode@1` for exact replay ([`src/physics/glove-grip.ts`](../src/physics/glove-grip.ts)).

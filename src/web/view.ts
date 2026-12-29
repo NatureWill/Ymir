@@ -15,6 +15,7 @@ import { SceneBuilderOverlay, type SceneRingState } from './scene-overlay';
 import type { TeleopSide, TeleopState, TeleopTargetSide } from '../task/teleop';
 import { isViewportRenderer, type ViewportRenderer } from './viewport';
 import { studioSurfaces } from '../render/studio';
+import { columnTopM, loadHousing, robotHousing } from './robot-housing';
 import type { ExposeOptions } from '../policy/natura-1/run';
 
 // Calibrated head FOV and eye-in-hand wrist cameras for Real-Robot URDF `nominal@0.40m` T-Canvas 448×384,
@@ -138,6 +139,7 @@ export class WorkcellView {
   private objectNames: string[] = [];
   private objectShapes: T.Mesh[][] = [];
   private tableMesh?: T.Mesh;
+  private sensorMount = new Set<T.Mesh>();
   // The shapes of each catalog object, in the workcell's order.
   // Shapes a joint moves, in the order of Frame.commandPoses, each with its ghost at the commanded pose.
   private links: { mesh: T.Mesh; ghost: T.Mesh; pose: number; reach: number }[] = [];
@@ -159,6 +161,12 @@ export class WorkcellView {
   private headInset: ViewportInsets = { left: 0, right: 0 };
   // Called after every operator frame, so overlays outside the canvas can follow the camera.
   onDraw?: () => void;
+  // The decorative housing, once it has been turned on.
+  private housing?: T.Group;
+  // Whether the orbit view dresses the robot in the housing. It is no part of the robot, so it is off until asked for.
+  private housingOn = false;
+  // The torso's column, on which the housing stands.
+  private column?: T.Mesh;
   private mode: ViewMode = 'orbit';
   private pending = 0;
   private settle = 0;
@@ -219,10 +227,12 @@ export class WorkcellView {
     const materials = new Map<string, T.Material>(),
       maps = textureMaps(geometry);
     const place = (s: Shape, mesh: T.Mesh) => {
+      // The housing is fitted to the CAD column. A package whose mast is a placeholder box has nowhere to put it.
+      if (s.name === 'torso_link_visual_0' && s.kind !== 6) this.column = mesh;
+      if (s.name.startsWith('head_camera_')) this.sensorMount.add(mesh);
       if (
-        s.name.startsWith('armL_l7_') ||
-        s.name.startsWith('armR_l7_') ||
-        s.name.includes('_flange') ||
+        s.name.includes('_link7_visual_') ||
+        s.name.includes('_flan_link') ||
         s.name.includes('_step_part_')
       )
         this.wristHiddenMeshes.push(mesh);
@@ -356,7 +366,7 @@ export class WorkcellView {
       boxes: T.Box3[] = [];
     this.scene.updateMatrixWorld(true);
     this.scene.traverseVisible((mesh) => {
-      if (!(mesh instanceof T.Mesh) || mesh.name === 'floor' || mesh.name.startsWith('head_camera_')) return;
+      if (!(mesh instanceof T.Mesh) || mesh.name === 'floor' || this.sensorMount.has(mesh)) return;
       if (framing === 'tabletop' && mesh.name.startsWith('table_')) return;
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       const box = mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld);
@@ -386,6 +396,13 @@ export class WorkcellView {
     this.orbit.position.copy(direction).multiplyScalar(distance).add(this.controls.target);
     this.controls.update();
     this.schedule();
+  }
+  // Stands the housing on the column's axis at its measured top, once the column has its pose.
+  private seatHousing() {
+    if (!this.housing || !this.column || !this.placed) return;
+    const { min, max } = new T.Box3().setFromObject(this.column, true);
+    this.housing.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, max.z - columnTopM);
+    this.housing.updateMatrixWorld(true);
   }
   private restoreSurfaces() {
     for (const { mesh, sensor } of this.finishes) mesh.material = sensor;
@@ -710,6 +727,24 @@ export class WorkcellView {
     this.ghostOn = on;
     this.schedule();
   }
+  // Dresses the orbit view in the decorative housing, or shows the robot as its package states it. Every
+  // frame drawn after the returned promise resolves shows it.
+  async setHousing(on: boolean) {
+    this.housingOn = on;
+    if (on && this.column && !this.housing) {
+      const shell = await loadHousing();
+      // Another call may have dressed the view meanwhile, or another station replaced it.
+      if (this.disposed) return;
+      if (!this.housing) {
+        this.housing = robotHousing(shell);
+        this.housing.visible = false;
+        this.scene.add(this.housing);
+        this.seatHousing();
+      }
+    }
+    this.gpu?.clear();
+    this.schedule();
+  }
   private get camera() {
     return this.mode === 'orbit' ? this.orbit : this.head;
   }
@@ -811,6 +846,7 @@ export class WorkcellView {
     });
     if (!this.placed) {
       this.placed = true;
+      this.seatHousing();
       this.fit('tabletop');
     }
     // A workcell at rest keeps the frame already on screen.
@@ -871,7 +907,7 @@ export class WorkcellView {
     const scale = this.still ? ratio : Math.min(ratio, Math.sqrt(movingPixels / (vw * vh)));
     if (wantsGPU && this.gpu) {
       try {
-        this.prepare();
+        this.prepare(true);
         this.reportRenderer('webgpu');
         this.gpu.draw(
           this.scene,
@@ -897,7 +933,12 @@ export class WorkcellView {
     this.onDraw?.();
   }
   // Keep Orbit, Head, and Wrist views visually unified (same background, lighting, and surface materials).
-  private prepare() {
+  // The housing shows in the orbit view alone, and only when it is turned on, so interior cameras never clip the
+  // exterior shell. It stands in place of the camera's own mount there.
+  private prepare(operator: boolean) {
+    const dressed = operator && this.housingOn && !!this.housing;
+    if (this.housing) this.housing.visible = dressed;
+    for (const mesh of this.sensorMount) mesh.visible = !dressed;
     const { scene, sun, fill, sky } = this;
     for (const finish of this.finishes) finish.mesh.material = finish.sensor;
     this.background.set(0xe5e5e5);
@@ -927,7 +968,7 @@ export class WorkcellView {
     updateShadows = true,
   ) {
     const operator = !sensor && camera !== this.head;
-    this.prepare();
+    this.prepare(operator);
     const key = [w, h, ratio].join('/');
     if (this.sizeKey !== key) {
       this.renderer.setPixelRatio(ratio);
@@ -983,7 +1024,7 @@ export class WorkcellView {
     pose?: { eye: Vec3; lookAt: Vec3 },
   ) {
     if (!isViewportRenderer(backend)) throw Error('Expected an explicit orbit renderer');
-    this.prepare();
+    this.prepare(true);
     const camera = this.orbit.clone();
     if (pose) {
       camera.position.fromArray(pose.eye);
@@ -1158,7 +1199,7 @@ export class WorkcellView {
       this.wristHiddenMeshes.forEach((m, i) => (m.visible = prevVis[i]));
     }
     const jpeg = this.tcanvasCanvas.toDataURL('image/jpeg', 0.95).split(',')[1];
-    if (this.gpu && !this.gpu.canvas.hidden) this.prepare();
+    if (this.gpu && !this.gpu.canvas.hidden) this.prepare(true);
     else this.schedule(this.still);
     return { jpeg, camera };
   }
@@ -1170,7 +1211,7 @@ export class WorkcellView {
     const camera = this.head.matrixWorld.toArray();
     // A visible WebGPU canvas keeps its own pixels. Restore the shared scene
     // without interrupting the Orbit idle timer.
-    if (this.gpu && !this.gpu.canvas.hidden) this.prepare();
+    if (this.gpu && !this.gpu.canvas.hidden) this.prepare(true);
     else this.schedule(this.still);
     return { jpeg, camera };
   }
@@ -1185,7 +1226,7 @@ export class WorkcellView {
     cam.updateMatrixWorld(true);
     this.render(cam, width, height, 1, true, true);
     const jpeg = this.canvas.toDataURL('image/jpeg', 0.88).split(',')[1];
-    if (this.gpu && !this.gpu.canvas.hidden) this.prepare();
+    if (this.gpu && !this.gpu.canvas.hidden) this.prepare(true);
     else this.schedule(this.still);
     return { jpeg };
   }
@@ -1228,7 +1269,7 @@ export class WorkcellView {
       }
     }
     const png = this.canvas.toDataURL('image/png').split(',')[1];
-    if (this.gpu && !this.gpu.canvas.hidden) this.prepare();
+    if (this.gpu && !this.gpu.canvas.hidden) this.prepare(true);
     else this.schedule(this.still);
     return png;
   }

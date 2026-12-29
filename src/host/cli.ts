@@ -93,7 +93,7 @@ const help = {
     replay:
       'replay RECORDING.json [--record NEW.json] [--physics ENGINE] uses the recorded station and replays on the physics engine the recording names. --physics drives its commands through another engine and reports how far the two part',
     capture:
-      'capture [TASK.json] --out NEW.png [--station NAME] [--scene NAME|FILE.json] [--policy teacher] [--teacher-style baseline|human] [--actions ACTIONS.json] [--glove-grip GRIP] [--time-limit SECONDS] [--ticks N] [--seed N] [--view head|orbit] [--viewport-renderer webgl|webgpu --width W --height H] [--eye X,Y,Z --look-at X,Y,Z] [--strip TICK,TICK,...]: one frame of the workbench after --ticks, or with --strip the frames at those ticks as one image, each labelled with its time and the teacher phase, to look over a whole run at once. --eye and --look-at place the orbit view, so they take --view orbit, and a negative first coordinate is written --eye=-0.3,0,1',
+      'capture [TASK.json] --out NEW.png [--station NAME] [--scene NAME|FILE.json] [--policy teacher] [--teacher-style baseline|human] [--actions ACTIONS.json] [--glove-grip GRIP] [--time-limit SECONDS] [--ticks N] [--seed N] [--view head|orbit] [--viewport-renderer webgl|webgpu --width W --height H] [--eye X,Y,Z --look-at X,Y,Z] [--housing] [--strip TICK,TICK,...]: one frame of the workbench after --ticks, or with --strip the frames at those ticks as one image, each labelled with its time and the teacher phase, to look over a whole run at once. --eye and --look-at place the orbit view, so they take --view orbit, and a negative first coordinate is written --eye=-0.3,0,1. --housing dresses the orbit view in a decorative torso and head, which the robot does not have and no camera or renderer draws',
     motion:
       'motion RECORDING.json measures how the robot moved in a recording, to judge a demonstration beside its verdict: for each hand the path, peak speed and acceleration of the wrist and the peak joint speeds, each with the time it occurs at, and for each object how far and how fast it moved, whether the robot touched it, when it was let go and how far it then dropped',
     bench:
@@ -173,6 +173,7 @@ async function main() {
       view: { type: 'string' },
       eye: { type: 'string' },
       'look-at': { type: 'string' },
+      housing: { type: 'boolean' },
       renderer: { type: 'string' },
       jobs: { type: 'string' },
       repeat: { type: 'string' },
@@ -263,7 +264,7 @@ async function main() {
     run: [...batchRun, 'seed', 'record', 'ticks'],
     replay: ['record', 'physics'],
     batch: [...batchRun, 'out', 'jobs', 'repeat', 'seeds', 'motion-summary'],
-    capture: ['viewport-renderer', 'width', 'height', ...assembly, 'seed', 'ticks', 'time-limit', 'out', 'view', 'eye', 'look-at', 'policy', 'teacher-style', 'actions', 'strip', 'glove-grip'],
+    capture: ['viewport-renderer', 'width', 'height', ...assembly, 'seed', 'ticks', 'time-limit', 'out', 'view', 'eye', 'look-at', 'housing', 'policy', 'teacher-style', 'actions', 'strip', 'glove-grip'],
     motion: [],
     e2e: ['cohort', 'baseline', 'tier', 'physics', 'jobs', 'out'],
     bench: ['cohort', 'physics', 'rounds', 'out', 'compare'],
@@ -1162,6 +1163,7 @@ async function main() {
       throw new InputError('/arguments', 'Supply --out and select one seed');
     const view = values.view ?? 'head';
     if (view !== 'orbit' && view !== 'head') throw new InputError('/view', 'Choose head or orbit');
+    if (values.housing && view !== 'orbit') throw new InputError('/housing', 'The housing dresses the orbit view: use --view orbit');
     let pose: { eye: Vec3; lookAt: Vec3 } | undefined;
     if (values.eye !== undefined || values['look-at'] !== undefined) {
       const vector = (s: string | undefined): Vec3 => {
@@ -1207,9 +1209,10 @@ async function main() {
     const frame = await inWorkbench(
       (page) =>
         page.evaluate(
-          async ({ task, seed, ticks, view, pose, policy, style, horizonTicks, actions, strip, hz, backend, width: outputWidth, height: outputHeight }) => {
+          async ({ task, seed, ticks, view, pose, policy, style, horizonTicks, actions, strip, hz, backend, width: outputWidth, height: outputHeight, housing }) => {
             const app = window.ymir!;
             await app.load(task, seed, policy, horizonTicks, actions, style);
+            await app.housing(housing);
             if (!strip) {
               await app.step(ticks);
               if (backend) return app.orbitCapture(backend, outputWidth, outputHeight, pose);
@@ -1248,7 +1251,7 @@ async function main() {
           },
           {
             ...{ task, seed: seeds[0], ticks, view: view as 'orbit' | 'head', pose, policy: chosen, style, horizonTicks, actions },
-            ...{ strip, hz: spec.physicsHz, backend, width, height },
+            ...{ strip, hz: spec.physicsHz, backend, width, height, housing: Boolean(values.housing) },
           }
         ),
       undefined,

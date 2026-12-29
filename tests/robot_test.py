@@ -172,7 +172,7 @@ class Drawn(unittest.TestCase):
     def test_the_tracked_parts_are_whole_and_a_broken_file_is_refused(self):
         stated = prepare_workcell.read_robot()["drawn"]
         drawn = prepare_workcell.read_drawn(stated)
-        self.assertEqual((sorted(drawn["skins"]), len(drawn["parts"]), list(drawn["maps"])), (["l_glove", "r_glove"], 22, ["knit", "wordmark"]))
+        self.assertEqual((sorted(drawn["skins"]), len(drawn["parts"]), list(drawn["maps"])), (["l_glove", "r_glove"], 22, ["knit"]))
         self.assertEqual(drawn["maps"]["knit"].shape[2], 4)
         source = prepare_workcell.ROOT / "assets" / stated["parts"]
         with np.load(source) as file:

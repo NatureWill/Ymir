@@ -45,6 +45,9 @@ export async function build(directory = dist) {
     ['node_modules/@fontsource-variable/geist/LICENSE', 'licenses/geist.txt'],
     ['node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2', 'fonts/geist.woff2'],
   ];
+  // The operator view's decorative housing, with its notice.
+  for (const name of ['n001-shell.json', 'n001-shell.bin', 'n001-chest-logo.png', 'UPSTREAM.md'])
+    assets.push(['assets/housing/' + name, 'housing/' + name]);
   // Every prepared library, so that a recording replays on the one it ran on: its manifest, parts and notices.
   const libraries = await Bun.file(resolve(workcellDir, 'libraries.json')).json();
   for await (const path of new Bun.Glob('libraries/*.json').scan(workcellDir)) {

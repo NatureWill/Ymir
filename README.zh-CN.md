@@ -1,6 +1,6 @@
 # Ymir 架构与使用说明
 
-Ymir 是面向双臂灵巧手桌面操作任务的开源物理仿真平台（[Apache-2.0](LICENSE)）。默认工位 `nominal` 由双臂 7 自由度 ROKAE AR5-5-08 机械臂、双手 20 自由度 Wuji Hand 2.2 灵巧手、带 80 个凸包碰撞体的四片躯干/头部外壳以及标定后的头部（Head）与眼在手腕部（Wrist）RGB 相机组成。当前第一版聚焦 **MuJoCo + Three.js** 跨平台技术栈；GPU 并行物理仿真与 GPU 光线追踪渲染将在后续版本发布（`TBD`）。[English README](README.md) · [详细架构与契约设计](docs/initial-design.md)
+Ymir 是面向双臂灵巧手桌面操作任务的开源物理仿真平台（[Apache-2.0](LICENSE)）。默认工位 `nominal` 由双臂 7 自由度 ROKAE AR5-5-08 机械臂、双手 20 自由度 Wuji Hand 2.1 灵巧手以及标定后的头部（Head）与眼在手腕部（Wrist）RGB 相机组成。当前第一版聚焦 **MuJoCo + Three.js** 跨平台技术栈；GPU 并行物理仿真与 GPU 光线追踪渲染将在后续版本发布（`TBD`）。[English README](README.md) · [详细架构与契约设计](docs/initial-design.md)
 
 ![Execution ⇄ World · Episode runner → Recording → Controller (ir/motion & ymir-ir@1 → 600 Hz kernel) · Agent / Live-Stage Remote ⇄ Controller ⇄ Natura-1 policy](docs/images/architecture.svg)
 

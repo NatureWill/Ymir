@@ -1,7 +1,7 @@
 import { sha256, type Workcell } from '../../sim/contract';
 import type { Natura1Trace } from '../../sim/recording';
 
-export const geometryHash = 'ad359d604908a3ec043359afca9c307e1da016700761fcdc58e189814d4407d9';
+export const geometryHash = 'b79a578beccccae0a23616c5a479b236d5856d700e904efc08f73900d4244d7e';
 export const publicationTicks = 20;
 // The synchronous 448 × 256 client holds its last target from a block's end until the next reply is
 // admitted (129 ticks = 215 ms at 600 Hz). The bootstrap reply uses the same wait.
