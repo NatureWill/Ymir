@@ -1,6 +1,9 @@
 {
   "schema": "ymir.natura-1-bootstrap-rokae-wuji/v1",
-  "source_urdf_sha256": "f30c892ff59996fea16bbe822d2984223813e2ee630bed65517fa50afd2a3e8b",
+  "source_urdf_sha256": {
+    "left": "f29403555f2ae08c181cd7b3f30818c6f3eee55e3a49dc652386ebb10912089e",
+    "right": "b4a24f35ae6d9b82abc55978008ef75c51acb12e2831b4dad67620ef5c8289fc"
+  },
   "world_from_base": {
     "left": [
       [

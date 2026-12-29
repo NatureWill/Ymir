@@ -326,6 +326,29 @@ const results = await inWorkbench(async (page) => {
   await page.waitForFunction(() => window.ymir?.state().sample.tick === 0);
   const original = await page.evaluate(() => window.ymir!.capture('head'));
   assert.equal(original.projection.renderer, 'ymir-studio@1');
+  // The work surface wears its wood at tick 0, after the scene changes above, and the same in the policy's camera
+  // and the operator's: a warm patch of the table in each, where the procedural surfaces before it were gray.
+  const patch = (png: string, at?: [number, number]) =>
+    page.evaluate(
+      async ({ png, at }) => {
+        const image = new Image();
+        image.src = png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        const [x, y] = at ?? [image.width / 2, image.height / 2];
+        const { data } = context.getImageData(Math.round(x) - 8, Math.round(y) - 8, 16, 16);
+        const mean = [0, 1, 2].map((c) => data.reduce((sum, v, i) => (i % 4 === c ? sum + v : sum), 0) / 256);
+        return mean;
+      },
+      { png, at },
+    );
+  const above = await page.evaluate(() => window.ymir!.capture('orbit', { eye: [0.95, 0, 1.25], lookAt: [0.59, 0, 0.5] }));
+  for (const [r, g, b] of [await patch(original.png, [224, 110]), await patch(above.png)])
+    assert(r > 120 && r > g && g > b && r / b > 1.25, `The work surface is not wood: ${[r, g, b].map(Math.round)}`);
   const renderer = page.locator('#viewport-renderer');
   const active = (name: string) =>
     page.waitForFunction((value) => document.querySelector('#render-choice')?.getAttribute('data-active') === value, name);
@@ -394,6 +417,18 @@ const results = await inWorkbench(async (page) => {
   assert.equal(front.projection.renderer, 'ymir-orbit@1');
   assert.notEqual(front.png, original.png);
   await Bun.write(join(out, 'hardware-workcell.png'), Buffer.from(front.png.split(',')[1], 'base64'));
+  // The decorative housing is no part of the robot. It is off until turned on, dresses the orbit view alone and
+  // leaves the sensor frame as it is.
+  assert.equal(await page.locator('#housing').getAttribute('aria-pressed'), 'false');
+  await page.locator('#housing').click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ymir-housing')), 'on');
+  const dressed = await fromFront();
+  assert.notEqual(dressed.png, front.png, 'Housing missing from the operator view');
+  await Bun.write(join(out, 'dressed-workcell.png'), Buffer.from(dressed.png.split(',')[1], 'base64'));
+  const restoredHead = await page.evaluate(() => window.ymir!.capture('head'));
+  assert.equal(restoredHead.png, original.png, 'Exterior or its shadow leaked into the sensor capture');
+  await page.locator('#housing').click();
+  assert.equal((await fromFront()).png, front.png, 'Housing did not leave the operator view');
   await page.screenshot({ path: join(out, 'head-view.png') });
   await page.locator('#orbit').click();
   await page.locator('#fit').click();
@@ -674,13 +709,15 @@ const extended = await inWorkbench(async (page) => {
 });
 delete Bun.env.YMIR_WORKBENCH;
 delete Bun.env.YMIR_LIBRARIES;
-// A page opened with a glove grip runs with it as the CLI does. A replay takes the grip its recording names, whatever
-// the page has, and leaves the page's own runs as they were.
+// A page runs with the high glove grip, as the CLI does, unless its URL names another or turns it off. A replay takes
+// the grip its recording names, whatever the page has, and leaves the page's own runs as they were.
 const grippedPath = join(out, 'glove-grip-cli.json');
-await cli(['run', 'examples/push.json', '--policy', 'teacher', '--glove-grip', 'high', '--record', grippedPath]);
+await cli(['run', 'examples/push.json', '--policy', 'teacher', '--record', grippedPath]);
 const gripped = await readRecording(await Bun.file(grippedPath).json(), spec, readTrace);
+assert.deepEqual(gripped.gloveGrip, { friction: [1.8, 0.03, 0.003], condim: 6, noslipIterations: 2 });
 const pushTask = await Bun.file(join(root, 'examples/push.json')).json();
-for (const gloveGrip of [gripped.gloveGrip, undefined])
+for (const gloveGrip of [undefined, gripped.gloveGrip, 'off' as const]) {
+  const expected = gloveGrip === 'off' ? undefined : gripped.gloveGrip;
   await inWorkbench(
     async (page) => {
       const run = async (input: unknown, policy?: 'teacher') => {
@@ -689,8 +726,8 @@ for (const gloveGrip of [gripped.gloveGrip, undefined])
         return readRecording(await page.evaluate(() => window.ymir!.recording()), spec, readTrace);
       };
       const own = await run(pushTask, 'teacher');
-      assert.deepEqual(own.gloveGrip, gloveGrip);
-      if (gloveGrip) assert(compareRecording(gripped, own).matches);
+      assert.deepEqual(own.gloveGrip, expected);
+      if (expected) assert(compareRecording(gripped, own).matches);
       assert.deepEqual((await run(gripped)).gloveGrip, gripped.gloveGrip);
       assert((await page.evaluate(() => window.ymir!.state().comparison))?.matches);
       assert.equal(canonical(await run(pushTask, 'teacher')), canonical(own));
@@ -699,6 +736,7 @@ for (const gloveGrip of [gripped.gloveGrip, undefined])
     undefined,
     gloveGrip
   );
+}
 // The push task without its actions: the robot holds still and the block stays.
 const failedPath = join(root, 'examples/push.json');
 const negative = await cli(['run', failedPath, '--record', join(out, 'failure.json')]);

@@ -1,7 +1,52 @@
 import * as T from 'three';
 
-// Shared operator finishes, built once per view.
-export function studioSurfaces() {
+// The decoded maps of the work surface's wood, the CC0 ambientCG Wood095. The files and where they come from are in
+// assets/looks.
+export interface Wood095 {
+  color: HTMLImageElement;
+  roughness: HTMLImageElement;
+  normal: HTMLImageElement;
+}
+let wood: Promise<Wood095> | undefined;
+// Downloads and decodes the maps once for every view of the page. A view is built from the decoded images, so the
+// first frame it draws already shows the wood. A failed download is tried again on the next call.
+export function loadWood095(): Promise<Wood095> {
+  const image = (name: string) =>
+    new T.ImageLoader().loadAsync(`./looks/wood095_${name}.jpg`).catch(() => {
+      throw new Error(`Unable to load looks/wood095_${name}.jpg`);
+    });
+  return (wood ??= Promise.all([image('color'), image('roughness'), image('normal')]).then(
+    ([color, roughness, normal]) => ({ color, roughness, normal }),
+    (error) => {
+      wood = undefined;
+      throw error;
+    },
+  ));
+}
+// The wood as one view draws it. The view owns the material and its three textures.
+function wood095Material({ color, roughness, normal }: Wood095) {
+  const map = (image: HTMLImageElement) => {
+    const texture = new T.Texture(image);
+    texture.wrapS = texture.wrapT = T.RepeatWrapping;
+    texture.repeat.set(2, 2);
+    texture.anisotropy = 8;
+    texture.needsUpdate = true;
+    return texture;
+  };
+  const col = map(color);
+  col.colorSpace = T.SRGBColorSpace;
+  return new T.MeshStandardMaterial({
+    map: col,
+    roughnessMap: map(roughness),
+    normalMap: map(normal),
+    roughness: 0.72,
+    metalness: 0.0,
+  });
+}
+
+// The surfaces a view owns and keeps across scenes, built once per view. The work surface wears its material in
+// every camera, the operator's and the policy's alike.
+export function studioSurfaces(wood: Wood095) {
   const floor = document.createElement('canvas');
   floor.width = floor.height = 512;
   const ctx = floor.getContext('2d')!;
@@ -15,44 +60,7 @@ export function studioSurfaces() {
   falloff.colorSpace = T.SRGBColorSpace;
 
   return {
-    table_top: new T.MeshStandardMaterial({ map: ashTexture(), roughness: 0.51 }),
+    table_top: wood095Material(wood),
     floor: new T.MeshStandardMaterial({ map: falloff, roughness: 0.96 }),
   };
-}
-
-export function ashTexture() {
-  const width = 1024,
-    height = 512;
-  const pixels = new Uint8ClampedArray(width * height * 4);
-  let seed = 713;
-  function noise() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296 - 0.5;
-  }
-  // Bend growth rings and finer fibres together. Interpolate the fibres so a
-  // shallow camera angle does not turn them into broken lines.
-  const grain = Float32Array.from({ length: width + 64 }, noise);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const u = 32 + x + 7 * Math.sin(x / 47 + y / 96) + 2 * Math.sin(x / 19 - y / 52);
-      const k = Math.floor(u);
-      const fibre = T.MathUtils.lerp(grain[k], grain[k + 1], u - k);
-      const ring = Math.sin(u * 0.27 + 3 * Math.sin(u / 16) + fibre * 0.35);
-      const v = fibre * 11 + noise() * 10 - 8 * ring ** 8 + 4 * Math.sin(u / 31);
-      const i = (y * width + x) * 4;
-      pixels[i] = 175 + v;
-      pixels[i + 1] = 149 + v;
-      pixels[i + 2] = 118 + v;
-      pixels[i + 3] = 255;
-    }
-  }
-  const texture = new T.DataTexture(new Uint8Array(pixels.buffer), width, height);
-  texture.colorSpace = T.SRGBColorSpace;
-  texture.flipY = true;
-  texture.generateMipmaps = true;
-  texture.magFilter = T.LinearFilter;
-  texture.minFilter = T.LinearMipmapLinearFilter;
-  texture.anisotropy = 8;
-  texture.needsUpdate = true;
-  return texture;
 }

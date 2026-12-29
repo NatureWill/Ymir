@@ -68,7 +68,9 @@ test('a batch runs every seed of each task, records it and counts the verdicts',
   try {
     const source = await readRecording(await Bun.file(join(out, 'push-block/43.json')).json(), spec, readTrace);
     const task = resolveTask(await Bun.file(two).json(), spec);
-    const alone = openEpisode(world, task, 43, { policy: policies.teacher, capture: true });
+    // A run of the default engine grips high where its command names no grip.
+    expect(source.gloveGrip?.friction).toEqual([1.8, 0.03, 0.003]);
+    const alone = openEpisode(world, task, 43, { policy: policies.teacher, capture: true, gloveGrip: source.gloveGrip });
     alone.advance(900);
     expect(compareRecording(source, alone.recording(), false).matches).toBe(true);
   } finally {

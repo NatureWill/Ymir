@@ -1,7 +1,7 @@
 {
   "id": "rokae-wuji@1",
-  "archive": "n001-fixed-wuji-v22-20261223.zip",
-  "archiveSha256": "32a82778655d2cdd63dbf7c2e87c66e1ce3dd5071abf11c9f5f29f0726cc0fc3",
+  "archive": "dex-rokae-wuji-urdf-20261124.zip",
+  "archiveSha256": "300a88339ade052a0897353fbc9fa02a54f176f7f04b0f91ea707b9e2fee3d23",
   "scene": "workstation",
   "library": "objects",
   "stations": {

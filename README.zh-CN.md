@@ -1,6 +1,6 @@
 # Ymir 架构与使用说明
 
-Ymir 是面向双臂灵巧手桌面操作任务的开源物理仿真平台（[Apache-2.0](LICENSE)）。默认工位 `nominal` 由双臂 7 自由度 ROKAE AR5-5-08 机械臂、双手 20 自由度 Wuji Hand 2.2 灵巧手、带 80 个凸包碰撞体的四片躯干/头部外壳以及标定后的头部（Head）与眼在手腕部（Wrist）RGB 相机组成。当前第一版聚焦 **MuJoCo + Three.js** 跨平台技术栈；GPU 并行物理仿真与 GPU 光线追踪渲染将在后续版本发布（`TBD`）。[English README](README.md) · [详细架构与契约设计](docs/initial-design.md)
+Ymir 是面向双臂灵巧手桌面操作任务的开源物理仿真平台（[Apache-2.0](LICENSE)）。默认工位 `nominal` 由双臂 7 自由度 ROKAE AR5-5-08 机械臂、双手 20 自由度 Wuji Hand 2.1 灵巧手以及标定后的头部（Head）与眼在手腕部（Wrist）RGB 相机组成。当前第一版聚焦 **MuJoCo + Three.js** 跨平台技术栈；GPU 并行物理仿真与 GPU 光线追踪渲染将在后续版本发布（`TBD`）。[English README](README.md) · [详细架构与契约设计](docs/initial-design.md)
 
 ![Execution ⇄ World · Episode runner → Recording → Controller (ir/motion & ymir-ir@1 → 600 Hz kernel) · Agent / Live-Stage Remote ⇄ Controller ⇄ Natura-1 policy](docs/images/architecture.svg)
 
@@ -14,8 +14,8 @@ Ymir 是面向双臂灵巧手桌面操作任务的开源物理仿真平台（[Ap
 | Controller & IR | 将策略输出转换为带生效 tick 的 54 自由度具名关节目标。支持保持姿态、动作脚本、回放、基于确定性运动组合子 [`ir/motion`](src/ir/motion.ts) 的 Teacher、基于 [`ymir-ir@1`](src/ir/schema.ts) 4-pass 编译器与 600 Hz 实时内核的遥操作/Agent 控制，以及远端 **Natura-1** 物理世界通用基础模型策略（含高层 VLM 编排器）。 | [`src/ir`](src/ir) · [`src/task/manipulation`](src/task/manipulation) · [`src/policy/natura-1`](src/policy/natura-1) |
 | Executors | 模拟真实机器人驱动层的准入投影（关节限位与 J6/J7 耦合多边形）及三阶轨迹跟踪器（机械臂 30 Hz 流跟踪、灵巧手 250 Hz `wuji-v2-mit@1` MIT 伺服）。 | [`src/robot`](src/robot) |
 | Task scorer | 仅根据实测物体运动、姿态与接触状态判定成败。内置 `settle@1`、`push@1` 与 `stack@1`；外部任务库可通过 `addRule` 扩展新规则。支持 `anytime` 首次达标锁存。 | [`src/sim/rules`](src/sim/rules) |
-| Physics | 执行步进并返回实测关节角、物体位姿与接触拓扑。默认使用进程内/浏览器 Worker 内的 `mujoco-wasm`，CLI 同时支持旁路原生 `mujoco-native`（GPU 物理后端 `TBD`）。 | [`src/physics`](src/physics) · [`src/host/sidecar.ts`](src/host/sidecar.ts) |
-| Renderer | 基于同一 tick 的几何与双四元数蒙皮（织物手套 + 法线贴图）位姿渲染统一的 Orbit 操作视角、Head 相机与左右手 Wrist 相机画面（GPU 光追后端 `TBD`）。 | [`src/web/view.ts`](src/web/view.ts) · [`src/render`](src/render) |
+| Physics | 执行步进并返回实测关节角、物体位姿与接触拓扑。默认使用进程内/浏览器 Worker 内的 `mujoco-wasm`，CLI 同时支持旁路原生 `mujoco-native`（GPU 物理后端 `TBD`）。`mujoco-wasm` 下 `run`、`batch`、`capture`、`serve` 与 Workbench 页面默认启用 `high` 手套抓握摩擦（`--glove-grip` / `?gloveGrip=`），传 `off` 可恢复资产包原始摩擦；`--physics` 含 `mujoco-native` 时默认 `off`，显式指定抓握摩擦则会被拒绝。 | [`src/physics`](src/physics) · [`src/host/sidecar.ts`](src/host/sidecar.ts) |
+| Renderer | 基于同一 tick 的几何与双四元数蒙皮（织物手套 + 法线贴图）位姿渲染统一的 Orbit 操作视角、Head 相机与左右手 Wrist 相机画面（GPU 光追后端 `TBD`）。桌面 `table_top` 在所有视角下使用同一套 CC0 ambientCG `Wood095` 木纹贴图（[`assets/looks/UPSTREAM.md`](assets/looks/UPSTREAM.md)）。 | [`src/web/view.ts`](src/web/view.ts) · [`src/render`](src/render) |
 | Recording & Replay | 以 `ymir-episode@1` 格式原子保存下发动作、采样状态、接触事件、引擎与控制器溯源及最终判定，支持跨 CLI 与浏览器离线确定性回放。 | [`src/sim/recording.ts`](src/sim/recording.ts) |
 | Agent · MCP · VLM | 内置沙箱 Pi Agent、外部 MCP Server（`/mcp` + 控制权租约锁与一键接管）、3D 场景自由搭建（Scene Builder）与首帧看图指令改写（Prompt Rewriter）。 | [`src/agent`](src/agent) · [`src/vlm`](src/vlm) · [`src/host/agent-host.ts`](src/host/agent-host.ts) |
 

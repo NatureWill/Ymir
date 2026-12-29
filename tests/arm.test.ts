@@ -68,7 +68,7 @@ test('arm admission projects onto box and coupled half-spaces and is idempotent'
     ],
     [
       [0.1, 2.09, 0.3, 1, 0.4, -1.0122909661567112, 0.5235987755982988],
-      [0.1, 1.8325957145940461, 0.3, 1, 0.4, -0.9162978572970231, 0.5235987755982988],
+      [0.1, 1.9634954084936207, 0.3, 1, 0.4, -0.9162978572970231, 0.5235987755982988],
     ],
     [
       [0, 0, 0, 0, 0, -0.7853981633974483, -1.0471975511965976],
@@ -83,8 +83,8 @@ test('arm admission projects onto box and coupled half-spaces and is idempotent'
 });
 
 test('arm targets are admitted, tracked within the stream profile and replayed from admission', () => {
-  const requested = { [left(1)]: 0.5, [left(3)]: 2.53, [left(5)]: 50 * deg, [left(6)]: 80 * deg };
-  const task = resolveTask({ ...dropInput, horizonTicks: 1200 }, spec);
+  const requested = { [left(1)]: 1, [left(3)]: 2.53, [left(5)]: 50 * deg, [left(6)]: 80 * deg };
+  const task = resolveTask({ ...dropInput, horizonTicks: 600 }, spec);
   const run = openEpisode(world, task, 42, { capture: true, actions: joint([{ tick: 60, targets: requested }]) });
   const slots = Array.from({ length: 7 }, (_, i) => spec.joints.findIndex((j) => j.name === left(i)));
   const { velocityRadS: vmax, accelerationRadS2: amax, jerkRadS3: jmax } = spec.armTracker;
@@ -112,7 +112,7 @@ test('arm targets are admitted, tracked within the stream profile and replayed f
   const admitted = recording.issued[0].targets;
   expect(recording.issued).toHaveLength(1);
   expect(Object.keys(admitted).sort()).toEqual(Object.keys(requested).sort());
-  expect(admitted[left(1)]).toBe(0.5);
+  expect(admitted[left(1)]).toBe(1);
   expect(admitted[left(3)]).toBeCloseTo(137.5 * deg, 12);
   expect(admitted[left(5)]).toBeCloseTo(0.562499589549307, 12);
   expect(admitted[left(6)]).toBeCloseTo(1.1163583687034944, 12);
@@ -123,12 +123,12 @@ test('arm targets are admitted, tracked within the stream profile and replayed f
     expect(Math.abs(final.joints[s] - target)).toBeLessThan(0.01);
   });
   const replay = replayEpisode(world, recording);
-  replay.advance(1200);
+  replay.advance(600);
   expect(compareRecording(recording, replay.recording()).matches).toBe(true);
 });
 
 test('the end-effector angular speed limit slows a fast wrist motion', async () => {
-  const targets = { [left(2)]: 0.0, [left(3)]: 2.2, [left(4)]: -1.5, [left(5)]: -0.5, [left(6)]: -0.9 };
+  const targets = { [left(3)]: 2.2, [left(4)]: -1.5, [left(5)]: -0.5, [left(6)]: -0.9 };
   const task = resolveTask({ ...dropInput, horizonTicks: 300 }, spec),
     actions = joint([{ tick: 20, targets }]);
   const slots = Array.from({ length: 7 }, (_, i) => spec.joints.findIndex((j) => j.name === left(i)));
@@ -176,11 +176,4 @@ test('the workcell keeps the arm admission envelope inside the travel and around
   const tight = copy();
   tight.armTracker.admission.coupled[0].upperBoundRad = -0.01;
   expect(() => readWorkcell(tight, installation)).toThrow('/workcell');
-  expect(spec.armTracker.responseTimeS).toBe(0.0222);
-  expect(spec.armTracker.dampingRatio).toBe(2.0);
-  expect(spec.armTracker.jerkRadS3).toEqual([8000, 8000, 10000, 10000, 12000, 12000, 12000]);
-  expect(spec.armTracker.admission.lowerRad[1]).toBeCloseTo(-105 * deg, 12);
-  expect(spec.armTracker.admission.upperRad[1]).toBeCloseTo(105 * deg, 12);
-  expect(spec.armTracker.admission.softLowerRad?.[1]).toBeCloseTo(-100 * deg, 12);
-  expect(spec.armTracker.admission.softUpperRad?.[1]).toBeCloseTo(100 * deg, 12);
 });

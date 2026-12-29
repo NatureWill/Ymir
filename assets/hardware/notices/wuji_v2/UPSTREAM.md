@@ -1,6 +1,6 @@
-# Wuji Hand 2.2 Provenance
+# Wuji Hand 2.1 Provenance
 
-- Upstream: `Wuji-Technology/wuji-description` (`v2026.12.7`, path `hand2/hand2_2/body`)
+- Upstream: `Wuji-Technology/wuji-description` (`v2026.10.12`, commit `829c9aa27cb12c3a49d5b8d63c9869dd8f656702`, path `hand2/hand2_1/body`)
 - License: MIT; see `LICENSE`
 
-The left and right covered Wuji Hand 2.2 subtrees retain upstream moving joint frames, limits, link inertias, 42 palm/finger cover links, 20 knuckle cylinder visuals, and 10 tactile fingertip frames (`{l,r}_*_tip_sensor_frame`), with simplified Lite visual `.obj` surfaces and full-resolution `.stl` convex collision meshes. Both hands mount at `{l,r}_mount` onto the bilateral wrist assemblies (`923.15 g` total payload per flange).
+The left and right Wuji Hand 2.1 URDFs and all 27 STL meshes per side retain upstream joints, limits, inertias, materials, and fixed frames. Both hands mount at `{l,r}_mount` onto the bilateral arm flanges with `Rx(180°)` orientation so vendor `-Z` points outward along flange `+Z`.

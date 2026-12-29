@@ -1,6 +1,6 @@
 # Ymir — Physics Simulation for Robot Manipulation
 
-Ymir is an open-source physics simulation platform for bimanual dexterous robot manipulation, licensed under [Apache-2.0](LICENSE). Its nominal workcell pairs dual 7-DOF ROKAE AR5-5-08 arms with dual 20-DOF Wuji Hand 2.2 dexterous hands, a colliding four-piece torso/head enclosure, and calibrated head and eye-in-hand wrist cameras. Given actuator commands, Ymir computes how the robot and objects move, what the cameras observe, and whether a task succeeds from measured physical contact and motion.
+Ymir is an open-source physics simulation platform for bimanual dexterous robot manipulation, licensed under [Apache-2.0](LICENSE). Its nominal workcell pairs dual 7-DOF ROKAE AR5-5-08 arms with dual 20-DOF Wuji Hand 2.1 dexterous hands and calibrated head and eye-in-hand wrist cameras. Given actuator commands, Ymir computes how the robot and objects move, what the cameras observe, and whether a task succeeds from measured physical contact and motion.
 
 The workcell runs identically from a Bun CLI and a browser Workbench: both execute the same fixed-tick 600 Hz simulation loop, MuJoCo physics model, and Three.js sensor and operator views. GPU-accelerated physics and GPU ray-traced rendering are planned for a future release (`TBD`). [中文架构说明](README.zh-CN.md)
 
@@ -20,8 +20,8 @@ A recording (`ymir-episode@1`) captures issued actions, sampled state, contact t
 | [`src/sim`](src/sim) | Bun and Worker | Fixed-tick 600 Hz episode runner, scenes, episode spec, scoring rules, action sources, measurements, and `ymir-episode@1` recording format. |
 | [`src/ir`](src/ir) | Bun and Worker | Physical System 0: [`ymir-ir@1`](src/ir/schema.ts) hybrid control graph schema, 4-pass [compiler](src/ir/compiler.ts), sandboxed [JS-to-IR frontend](src/ir/eval.ts), legacy lowering, and deterministic [`ir/motion`](src/ir/motion.ts) combinators. |
 | [`src/task`](src/task) | Bun and Worker | Task resolution, seeded episode assembly, built-in teachers, 600 Hz [RT kernel](src/task/manipulation/kernel.ts), [posture refraction](src/task/manipulation/posture.ts), and shared [TeleopRuntime](src/task/manipulation/runtime.ts). |
-| [`src/physics`](src/physics) | Bun and Worker | Physics adapter (`mujoco-wasm` default, `mujoco-native` sidecar alongside Bun) and optional glove-grip contact presets. |
-| [`src/robot`](src/robot) | Bun and Worker | ROKAE arm and Wuji Hand 2.2 executors (admission projector and 30 Hz / 250 Hz stream trackers). |
+| [`src/physics`](src/physics) | Bun and Worker | Physics adapter (`mujoco-wasm` default, `mujoco-native` sidecar alongside Bun) and glove-grip contact presets (`high` by default on `mujoco-wasm`). |
+| [`src/robot`](src/robot) | Bun and Worker | ROKAE arm and Wuji Hand 2.1 executors (admission projector and 30 Hz / 250 Hz stream trackers). |
 | [`src/policy/natura-1`](src/policy/natura-1) | Bun and Browser | **Natura-1** session coordinator, PCHIP and T-Canvas `448×384` Sync / Dual-Phase Async controllers, temporal subtask runner, wire codec, transport, and trace validation. |
 | [`src/agent`](src/agent) | Bun and Browser | Shared 4 System-0 tools (`observe`, `compile`, `exec`, `control`), MCP Streamable HTTP server & control lease, Pi teleop extension, and Pi high-level VLM orchestrator for Natura-1. |
 | [`src/vlm`](src/vlm) | Bun and Browser | Unified OpenAI-compatible VLM configuration, model discovery, role routing (`agent`, `scene`, `rewrite`), scene composer, and first-frame visual prompt rewriter. |
@@ -39,7 +39,7 @@ From the checkout root, run [`./scripts/setup.sh`](scripts/setup.sh) once, then 
 bun run dev
 ```
 
-`setup.sh` pulls the Git LFS hardware archive (`assets/hardware/n001-fixed-wuji-v22-20261223.zip`), installs locked Python (`uv`) and JavaScript (`bun`) dependencies, compiles the `nominal` ROKAE-Wuji workcell package and built-in object library under `artifacts/workcell/`, builds the browser bundle, validates `examples/push.json`, and runs `examples/drop.json`. Open the printed loopback URL in Chrome or Chromium.
+`setup.sh` pulls the Git LFS hardware archive (`assets/hardware/dex-rokae-wuji-urdf-20261124.zip`), installs locked Python (`uv`) and JavaScript (`bun`) dependencies, compiles the `nominal` ROKAE-Wuji workcell package and built-in object library under `artifacts/workcell/`, builds the browser bundle, validates `examples/push.json`, and runs `examples/drop.json`. Open the printed loopback URL in Chrome or Chromium.
 
 ### Record and Replay an Episode
 
@@ -69,11 +69,14 @@ bun run sim run examples/push.json --policy teacher --physics mujoco-native --re
 bun run sim replay artifacts/push-native.json --physics mujoco-wasm
 ```
 
-Pass `--glove-grip high` (or `strong`, or `SLIDE,TORSION,ROLL`) on `mujoco-wasm` runs, batches, captures, or `serve` to increase hand-object contact friction and `condim 6` noslip iterations:
+On `mujoco-wasm`, runs, batches, captures, `serve`, and the Workbench page use the `high` glove grip by default. The grip raises hand-object contact friction with `condim 6` and noslip iterations, and the recording keeps it. Pass `--glove-grip strong` or `--glove-grip SLIDE,TORSION,ROLL` (or `?gloveGrip=` in the Workbench URL) to choose another grip, and `--glove-grip off` (`?gloveGrip=off`) to keep the package friction:
 
 ```sh
-bun run sim run examples/push.json --policy teacher --glove-grip high --record artifacts/push-grip.json
+bun run sim run examples/push.json --policy teacher --record artifacts/push-grip.json
+bun run sim run examples/push.json --policy teacher --glove-grip off --record artifacts/push-plain.json
 ```
+
+Only `mujoco-wasm` applies a glove grip. A command whose `--physics` names `mujoco-native` defaults to `off` for all its engines, and refuses an explicit grip. `sim e2e` and `sim bench` always run with `--glove-grip off`, so their two engines stay comparable.
 
 ### Tasks, Scenes, Captures & Embedding Libraries
 
@@ -87,7 +90,7 @@ bun run sim scene list
 bun run sim rule list
 bun run sim object check blue_block
 bun run sim scene check examples/stack.json
-bun run sim capture examples/stack-three.json --policy teacher --ticks 600 --view orbit --out artifacts/orbit-600.png
+bun run sim capture examples/stack-three.json --policy teacher --ticks 600 --view orbit --housing --out artifacts/orbit-600.png
 ```
 
 To load external object libraries (such as an external task repository prepared with `bun run prepare:assets --assets DIR --id NAME`), pass `YMIR_LIBRARIES`:
@@ -154,4 +157,4 @@ bun run sim e2e check --tier full --physics mujoco-wasm,mujoco-native --out arti
 
 ## License & Notices
 
-Ymir is licensed under the [Apache License, Version 2.0](LICENSE). Bundled robot and camera component provenance and upstream license notices are documented in [`assets/hardware/notices/`](assets/hardware/notices/).
+Ymir is licensed under the [Apache License, Version 2.0](LICENSE). Bundled robot and camera component provenance and upstream license notices are documented in [`assets/hardware/notices/`](assets/hardware/notices/) and [`assets/housing/UPSTREAM.md`](assets/housing/UPSTREAM.md). The CC0-1.0 work-surface wood textures are documented in [`assets/looks/UPSTREAM.md`](assets/looks/UPSTREAM.md).

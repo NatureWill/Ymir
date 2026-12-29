@@ -2,27 +2,6 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Geometry, Shape, Skin } from './geometry';
 import { deform } from './skin';
-import { ashTexture } from './studio';
-function tabletopTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!,
-    pixels = ctx.createImageData(canvas.width, canvas.height);
-  let seed = 271;
-  for (let y = 0; y < canvas.height; y++)
-    for (let x = 0; x < canvas.width; x++) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const v = 159 + (seed / 4294967296 - 0.5) * 9 + 0.8 * Math.sin(x / 39 + y / 41);
-      const i = (y * canvas.width + x) * 4;
-      pixels.data.set([v, v, v, 255], i);
-    }
-  ctx.putImageData(pixels, 0, 0);
-  const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
 // The material of a shape: its color or texture with its stated finish. A shape that states no finish has the
 // default of its kind here. No robot part is named here: the robot package states the finish of each.
 function surface(s: Pick<Shape, 'name' | 'color' | 'finish' | 'texture' | 'normalMap'>, object: boolean, maps: Map<number, T.Texture>) {
@@ -30,15 +9,14 @@ function surface(s: Pick<Shape, 'name' | 'color' | 'finish' | 'texture' | 'norma
   // channel points up the image, so along falling coordinates.
   const relief =
     s.normalMap === undefined ? {} : { normalMap: maps.get(s.normalMap), normalScale: new T.Vector2(1, -1) };
-  const color = new T.Color().setRGB(s.color[0], s.color[1], s.color[2], T.SRGBColorSpace);
   if (s.texture !== undefined)
     return new T.MeshStandardMaterial({
-      ...(!object ? { color } : {}),
       map: maps.get(s.texture),
       metalness: s.finish?.metallic ?? 0.05,
       roughness: s.finish?.roughness ?? 0.6,
       ...relief,
     });
+  const color = new T.Color().setRGB(s.color[0], s.color[1], s.color[2], T.SRGBColorSpace);
   let metalness = 0.14,
     roughness = 0.47;
   if (s.finish) {
@@ -53,11 +31,7 @@ function surface(s: Pick<Shape, 'name' | 'color' | 'finish' | 'texture' | 'norma
     color.set(0xaaaaaa);
     roughness = 0.92;
     metalness = 0;
-  } else if (s.name === 'table_top')
-    return new T.MeshStandardMaterial({
-      map: typeof document === 'undefined' ? ashTexture() : tabletopTexture(),
-      roughness: 0.64,
-    });
+  }
   return new T.MeshStandardMaterial({ color, metalness, roughness, ...relief });
 }
 export function surfaceBuffers(geometry: Geometry) {
@@ -77,11 +51,11 @@ export function textureMaps(geometry: Geometry) {
   for (const t of geometry.textures) {
     const map = new T.DataTexture(t.pixels, t.width, t.height, T.RGBAFormat);
     map.colorSpace = t.linear ? T.NoColorSpace : T.SRGBColorSpace;
-    map.wrapS = map.wrapT = t.clamp ? T.ClampToEdgeWrapping : T.RepeatWrapping;
+    map.wrapS = map.wrapT = T.RepeatWrapping;
     map.magFilter = T.LinearFilter;
     map.minFilter = T.LinearMipmapLinearFilter;
     map.generateMipmaps = true;
-    map.anisotropy = t.clamp ? 8 : 4;
+    map.anisotropy = 4;
     map.needsUpdate = true;
     maps.set(t.id, map);
   }

@@ -45,6 +45,12 @@ export async function build(directory = dist) {
     ['node_modules/@fontsource-variable/geist/LICENSE', 'licenses/geist.txt'],
     ['node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2', 'fonts/geist.woff2'],
   ];
+  // The operator view's decorative housing, with its notice.
+  for (const name of ['n001-shell.json', 'n001-shell.bin', 'n001-chest-logo.png', 'UPSTREAM.md'])
+    assets.push(['assets/housing/' + name, 'housing/' + name]);
+  // The work surface's wood, which every view draws, with its notice.
+  for (const name of ['wood095_color.jpg', 'wood095_roughness.jpg', 'wood095_normal.jpg', 'UPSTREAM.md'])
+    assets.push(['assets/looks/' + name, 'looks/' + name]);
   // Every prepared library, so that a recording replays on the one it ran on: its manifest, parts and notices.
   const libraries = await Bun.file(resolve(workcellDir, 'libraries.json')).json();
   for await (const path of new Bun.Glob('libraries/*.json').scan(workcellDir)) {
@@ -69,7 +75,14 @@ export async function build(directory = dist) {
       !Object.hasOwn(installation.stations, manifest.station?.id)
     )
       continue;
-    const stored = readWorkcell(withLibraries(manifest, [libraries[installation.library]]), installation);
+    let stored;
+    try {
+      stored = readWorkcell(withLibraries(manifest, [libraries[installation.library]]), installation);
+    } catch (error) {
+      // A package another version of the contract prepared, which this one cannot replay. The active one must read.
+      if (manifest.packageSha256 === spec.packageSha256) throw error;
+      continue;
+    }
     assets.push([from, 'workcell/' + path]);
     if (packages.has(stored.packageSha256)) continue;
     packages.add(stored.packageSha256);

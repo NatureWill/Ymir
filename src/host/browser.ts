@@ -17,7 +17,7 @@ export interface HeadlessWorkbench {
 export async function openHeadlessWorkbench(
   workbenchUrl?: string,
   station?: string,
-  gloveGrip?: GloveGrip,
+  gloveGrip?: GloveGrip | 'off',
   vlm?: ServerVlmConfig,
 ): Promise<HeadlessWorkbench> {
   const directory = await mkdtemp(join(tmpdir(), 'ymir-view-'));
@@ -66,7 +66,8 @@ export async function openHeadlessWorkbench(
     const url = new URL(workbenchUrl);
     if (!url.searchParams.has('renderer')) url.searchParams.set('renderer', 'webgl');
     if (station) url.searchParams.set('station', station);
-    if (gloveGrip) url.searchParams.set('gloveGrip', gloveGrip.friction.join());
+    // Without a grip the page chooses its own, the high preset. `off` opens it on the package's friction.
+    if (gloveGrip) url.searchParams.set('gloveGrip', gloveGrip === 'off' ? 'off' : gloveGrip.friction.join());
     const failed = new Promise<never>((_, reject) => {
       page.on('pageerror', (error) => reject(new Error(`The workbench page failed: ${error.message}`)));
     });
@@ -93,7 +94,7 @@ export async function inWorkbench<T>(
   run: (page: Page) => Promise<T>,
   workbenchUrl?: string,
   station?: string,
-  gloveGrip?: GloveGrip,
+  gloveGrip?: GloveGrip | 'off',
   vlm?: ServerVlmConfig,
 ) {
   const handle = await openHeadlessWorkbench(workbenchUrl, station, gloveGrip, vlm);

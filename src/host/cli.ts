@@ -16,7 +16,7 @@ import {
 } from '../sim/contract';
 import { goalSchemas } from '../sim/goal';
 import { defaultBackend, hostBackends, type Dynamics } from '../physics/backend';
-import { checkGripEngine, parseGloveGrip } from '../physics/glove-grip';
+import { checkGripEngine, chooseGloveGrip } from '../physics/glove-grip';
 import { compareRecording, readRecording } from '../sim/recording';
 import { rules } from '../sim/rules';
 import { resolveScene } from '../sim/scene';
@@ -80,7 +80,7 @@ const help = {
     validate: 'validate [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT]',
     target:
       'target ACTIONS.json [--station NAME] [--time-limit SECONDS] --at TICK --joint NAME --rad VALUE (prints the joint actions with that target)',
-    run: 'run [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT] [--policy teacher|natura-1] [--teacher-style baseline|human] [--actions ACTIONS.json] [--teleop TELEOP.json] [--physics ENGINE] [--glove-grip high|strong|SLIDE,TORSION,ROLL|off] [--end-after-success SECONDS|off] [--model NAME | --model-url WSS --key-file FILE] [--natura-1-mode sync|async] [--orchestrate [--vlm-model NAME] [--vlm-base-url URL] [--vlm-key-file FILE | --vlm-key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--instruction-style concise|primary_action|dense_description] [--verify-interval SECONDS] [--max-subtask-time SECONDS] [--max-subtasks N]] [--seed N] [--time-limit SECONDS] [--ticks N] [--record NEW.json]: a task file, or a scene with the rest given here, and what a file states is replaced by what is given here. Without a policy the robot plays the actions or atomic teleop program, or holds still. Without a success rule the run reports no verdict. --end-after-success stops a full run the given number of simulation seconds after first success, waiting for a teacher to finish moving. The default is 0 for Natura-1 and off otherwise. --glove-grip raises the friction of the hands against objects, on mujoco-wasm alone, and the recording keeps it. --natura-1-mode async enables Dual-Phase Async (2.5 Hz, P=2) on T-Canvas 448×384 block_state models and falls back to sync otherwise. --orchestrate drives Natura-1 through the Pi high-level VLM planner and multi-frame temporal verifier. --teacher-style human moves a teacher at a person\'s pace, along arches and with a free arm that sways, differently for each seed, and the policy of the result and the recording names the style. Without the option YMIR_TEACHER_STYLE gives the style. The style is baseline unless given',
+    run: 'run [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT] [--policy teacher|natura-1] [--teacher-style baseline|human] [--actions ACTIONS.json] [--teleop TELEOP.json] [--physics ENGINE] [--glove-grip high|strong|SLIDE,TORSION,ROLL|off] [--end-after-success SECONDS|off] [--model NAME | --model-url WSS --key-file FILE] [--natura-1-mode sync|async] [--orchestrate [--vlm-model NAME] [--vlm-base-url URL] [--vlm-key-file FILE | --vlm-key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--instruction-style concise|primary_action|dense_description] [--verify-interval SECONDS] [--max-subtask-time SECONDS] [--max-subtasks N]] [--seed N] [--time-limit SECONDS] [--ticks N] [--record NEW.json]: a task file, or a scene with the rest given here, and what a file states is replaced by what is given here. Without a policy the robot plays the actions or atomic teleop program, or holds still. Without a success rule the run reports no verdict. --end-after-success stops a full run the given number of simulation seconds after first success, waiting for a teacher to finish moving. The default is 0 for Natura-1 and off otherwise. --glove-grip sets the friction of the hands against objects, on mujoco-wasm alone, and the recording keeps it. The default is high on mujoco-wasm and off where --physics names another engine. off keeps the package friction. --natura-1-mode async enables Dual-Phase Async (2.5 Hz, P=2) on T-Canvas 448×384 block_state models and falls back to sync otherwise. --orchestrate drives Natura-1 through the Pi high-level VLM planner and multi-frame temporal verifier. --teacher-style human moves a teacher at a person\'s pace, along arches and with a free arm that sways, differently for each seed, and the policy of the result and the recording names the style. Without the option YMIR_TEACHER_STYLE gives the style. The style is baseline unless given',
     batch:
       'batch TASK.json [TASK.json ...] --out NEW_DIRECTORY [--jobs N|auto] [--physics ENGINE,ENGINE] [--repeat N] [--seeds FROM-TO] [--motion-summary] [--end-after-success SECONDS|off] and the options of run but --seed, --ticks and --record: runs every seed of each task as run does, one process per episode and N at a time, records each and writes summary.json with the counts, the success rate and its 95 % interval. N is 1 unless given, and auto is one per processor, up to the number of episodes. --physics with several engines runs every episode on each and compares the others with the first: the verdicts that agree and the largest difference in each number of the result. --seeds runs those seeds in place of the ones each task lists, for a task that lists bare seeds, to see a policy over more starts. --repeat runs an episode N times where a run does not repeat itself, on an engine that says so or with Natura-1. --motion-summary measures each recording that reached a verdict as motion does and adds the peaks, the drops and the farthest an untouched object moved to its result, and the largest of each to its task and engine',
     configure:
@@ -89,11 +89,11 @@ const help = {
     renderer: 'renderer inspect probes browser graphics and lists viewport renderers',
     'bench-view': 'bench-view --renderer NAME --task TASK.json --out NEW_DIRECTORY [--rounds N] [--width W --height H] [--seed N] measures workbench presentation in Chrome',
     serve:
-      'serve [--station NAME] [--viewport-renderer webgl|webgpu] [--glove-grip GRIP] [--port N] [--natura-1-origin WSS_ORIGIN --key-file FILE] [--vlm-base-url URL [--vlm-model MODEL] [--vlm-key-file FILE | --vlm-key-env VAR]] relays Natura-1 and VLM through the configured endpoints unless overridden on the command line (or via YMIR_VLM_* env vars). The printed URL carries the glove grip, as run takes it, for the runs of that page. An external agent drives the robot of the open page over MCP at /mcp, printed as mcpUrl, and reads how from /agent/skill.md, printed as skillUrl',
+      'serve [--station NAME] [--viewport-renderer webgl|webgpu] [--glove-grip GRIP] [--port N] [--natura-1-origin WSS_ORIGIN --key-file FILE] [--vlm-base-url URL [--vlm-model MODEL] [--vlm-key-file FILE | --vlm-key-env VAR]] relays Natura-1 and VLM through the configured endpoints unless overridden on the command line (or via YMIR_VLM_* env vars). The runs of that page take the glove grip as run does, high by default, and the printed URL carries a stated one. An external agent drives the robot of the open page over MCP at /mcp, printed as mcpUrl, and reads how from /agent/skill.md, printed as skillUrl',
     replay:
       'replay RECORDING.json [--record NEW.json] [--physics ENGINE] uses the recorded station and replays on the physics engine the recording names. --physics drives its commands through another engine and reports how far the two part',
     capture:
-      'capture [TASK.json] --out NEW.png [--station NAME] [--scene NAME|FILE.json] [--policy teacher] [--teacher-style baseline|human] [--actions ACTIONS.json] [--glove-grip GRIP] [--time-limit SECONDS] [--ticks N] [--seed N] [--view head|orbit] [--viewport-renderer webgl|webgpu --width W --height H] [--eye X,Y,Z --look-at X,Y,Z] [--strip TICK,TICK,...]: one frame of the workbench after --ticks, or with --strip the frames at those ticks as one image, each labelled with its time and the teacher phase, to look over a whole run at once. --eye and --look-at place the orbit view, so they take --view orbit, and a negative first coordinate is written --eye=-0.3,0,1',
+      'capture [TASK.json] --out NEW.png [--station NAME] [--scene NAME|FILE.json] [--policy teacher] [--teacher-style baseline|human] [--actions ACTIONS.json] [--glove-grip GRIP] [--time-limit SECONDS] [--ticks N] [--seed N] [--view head|orbit] [--viewport-renderer webgl|webgpu --width W --height H] [--eye X,Y,Z --look-at X,Y,Z] [--housing] [--strip TICK,TICK,...]: one frame of the workbench after --ticks, or with --strip the frames at those ticks as one image, each labelled with its time and the teacher phase, to look over a whole run at once. --eye and --look-at place the orbit view, so they take --view orbit, and a negative first coordinate is written --eye=-0.3,0,1. --housing dresses the orbit view in a decorative torso and head, which the robot does not have and no camera or renderer draws',
     motion:
       'motion RECORDING.json measures how the robot moved in a recording, to judge a demonstration beside its verdict: for each hand the path, peak speed and acceleration of the wrist and the peak joint speeds, each with the time it occurs at, and for each object how far and how fast it moved, whether the robot touched it, when it was let go and how far it then dropped',
     bench:
@@ -173,6 +173,7 @@ async function main() {
       view: { type: 'string' },
       eye: { type: 'string' },
       'look-at': { type: 'string' },
+      housing: { type: 'boolean' },
       renderer: { type: 'string' },
       jobs: { type: 'string' },
       repeat: { type: 'string' },
@@ -263,7 +264,7 @@ async function main() {
     run: [...batchRun, 'seed', 'record', 'ticks'],
     replay: ['record', 'physics'],
     batch: [...batchRun, 'out', 'jobs', 'repeat', 'seeds', 'motion-summary'],
-    capture: ['viewport-renderer', 'width', 'height', ...assembly, 'seed', 'ticks', 'time-limit', 'out', 'view', 'eye', 'look-at', 'policy', 'teacher-style', 'actions', 'strip', 'glove-grip'],
+    capture: ['viewport-renderer', 'width', 'height', ...assembly, 'seed', 'ticks', 'time-limit', 'out', 'view', 'eye', 'look-at', 'housing', 'policy', 'teacher-style', 'actions', 'strip', 'glove-grip'],
     motion: [],
     e2e: ['cohort', 'baseline', 'tier', 'physics', 'jobs', 'out'],
     bench: ['cohort', 'physics', 'rounds', 'out', 'compare'],
@@ -279,9 +280,10 @@ async function main() {
   )
     throw new InputError('/arguments', 'Unknown operation, option or extra argument');
   const stop = values['end-after-success'];
-  const gloveGrip = parseGloveGrip(values['glove-grip']);
+  const engines = values.physics?.split(',') ?? [];
+  const gloveGrip = chooseGloveGrip(values['glove-grip'], engines);
   // Refused before a batch writes anything or an engine starts.
-  for (const engine of values.physics?.split(',') ?? []) checkGripEngine(gloveGrip, engine);
+  for (const engine of engines) checkGripEngine(gloveGrip, engine);
   if (op === 'teleop') {
     const mode = file;
     if (!mode || !['schema', 'skill', 'serve', 'compile', 'observe', 'exec', 'stop', 'agent'].includes(mode))
@@ -1018,7 +1020,8 @@ async function main() {
     const url = new URL(server.url);
     if (viewport) url.searchParams.set('renderer', viewport);
     if (values.station) url.searchParams.set('station', station);
-    if (gloveGrip) url.searchParams.set('gloveGrip', values['glove-grip']!);
+    // The page chooses the same grip without the option, so only a stated one is passed on.
+    if (values['glove-grip'] !== undefined) url.searchParams.set('gloveGrip', values['glove-grip']);
     const mcpUrl = `http://127.0.0.1:${server.port}/mcp`;
     return {
       url: url.href,
@@ -1039,13 +1042,18 @@ async function main() {
     settleTicksOf(stop, spec.physicsHz);
     return runBatch([file, ...extra], spec, {
       out: values.out,
-      run: batchRun.flatMap((name) =>
-        name === 'physics' || values[name] === undefined || values[name] === false
-          ? []
-          : values[name] === true
-            ? [`--${name}`]
-            : [`--${name}`, String(values[name])]
-      ),
+      run: [
+        ...batchRun.flatMap((name) =>
+          name === 'physics' || values[name] === undefined || values[name] === false
+            ? []
+            : values[name] === true
+              ? [`--${name}`]
+              : [`--${name}`, String(values[name])]
+        ),
+        // Each episode is a run on one engine, which would choose its own grip. A batch that leaves the hands the
+        // package's friction, since one of its engines applies no grip, says so to all of them.
+        ...(values['glove-grip'] === undefined && !gloveGrip ? ['--glove-grip', 'off'] : []),
+      ],
       physics: values.physics?.split(','),
       repeat: values.repeat === undefined ? undefined : Number(values.repeat),
       seeds: seedList(values.seeds),
@@ -1162,6 +1170,7 @@ async function main() {
       throw new InputError('/arguments', 'Supply --out and select one seed');
     const view = values.view ?? 'head';
     if (view !== 'orbit' && view !== 'head') throw new InputError('/view', 'Choose head or orbit');
+    if (values.housing && view !== 'orbit') throw new InputError('/housing', 'The housing dresses the orbit view: use --view orbit');
     let pose: { eye: Vec3; lookAt: Vec3 } | undefined;
     if (values.eye !== undefined || values['look-at'] !== undefined) {
       const vector = (s: string | undefined): Vec3 => {
@@ -1207,9 +1216,10 @@ async function main() {
     const frame = await inWorkbench(
       (page) =>
         page.evaluate(
-          async ({ task, seed, ticks, view, pose, policy, style, horizonTicks, actions, strip, hz, backend, width: outputWidth, height: outputHeight }) => {
+          async ({ task, seed, ticks, view, pose, policy, style, horizonTicks, actions, strip, hz, backend, width: outputWidth, height: outputHeight, housing }) => {
             const app = window.ymir!;
             await app.load(task, seed, policy, horizonTicks, actions, style);
+            await app.housing(housing);
             if (!strip) {
               await app.step(ticks);
               if (backend) return app.orbitCapture(backend, outputWidth, outputHeight, pose);
@@ -1248,12 +1258,12 @@ async function main() {
           },
           {
             ...{ task, seed: seeds[0], ticks, view: view as 'orbit' | 'head', pose, policy: chosen, style, horizonTicks, actions },
-            ...{ strip, hz: spec.physicsHz, backend, width, height },
+            ...{ strip, hz: spec.physicsHz, backend, width, height, housing: Boolean(values.housing) },
           }
         ),
       undefined,
       spec.station.id,
-      gloveGrip
+      gloveGrip ?? 'off'
     );
     await saveNew(values.out, Buffer.from(frame.png.split(',')[1], 'base64'));
     return {
