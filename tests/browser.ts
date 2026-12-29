@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inWorkbench } from '../src/host/browser';
-import { localManifest, localPhysics, root } from '../src/host/local';
+import { groundOf, localManifest, localPhysics, root } from '../src/host/local';
+import { isWithinReachZone, reachZoneOf } from '../src/scene/builder';
 import { readTrace } from '../src/policy/natura-1/recording';
 import { canonical, policies } from '../src/sim/contract';
 import type { Dynamics } from '../src/physics/backend';
@@ -17,6 +18,7 @@ await mkdir(directory, { recursive: true });
 const out = await mkdtemp(join(directory, 'workcell-acceptance-'));
 process.env.XDG_CONFIG_HOME = Bun.env.XDG_CONFIG_HOME = join(out, 'config');
 const spec = await localManifest();
+const ground = groundOf();
 async function cli(args: string[], ok = true) {
   const p = Bun.spawn([process.execPath, 'src/host/cli.ts', ...args], {
     cwd: root,
@@ -953,6 +955,79 @@ const instances = await inWorkbench(async (page) => {
   assert.deepEqual(errors, []);
   return { placed, redShare: { bare, one, two } };
 });
+// The Scene Builder draws the arms' reach zone as a dashed box in the Orbit view while it is open. The Head camera never
+// sees it, and the operator may still place an object outside it.
+const reachZone = await inWorkbench(async (page) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const views = () =>
+    page.evaluate(() => ({
+      orbit: window.ymir!.capture('orbit', { eye: [1.5, 0, 1.6], lookAt: [0.5, 0, 0.5] }).png,
+      head: window.ymir!.capture('head').png,
+    }));
+  const holds = (n: number) => page.waitForFunction((n) => window.ymir!.state().sample.objectPoses.length === n, n);
+  const closed = await views();
+  await page.locator('#scene-builder-open').click();
+  await page.locator('#scene-builder-pane').waitFor();
+  const open = await views();
+  assert.notEqual(open.orbit, closed.orbit, 'The reach zone is missing from the Orbit view');
+  assert.equal(open.head, closed.head, 'The reach zone leaked into the head capture');
+  // The live Head viewport leaves it out as well, and it is back with the Orbit view.
+  await page.locator('#head').click();
+  assert.equal((await views()).head, closed.head);
+  await page.locator('#orbit').click();
+  assert.equal((await views()).orbit, open.orbit);
+  await page.locator('#sb-back').click();
+  const after = await views();
+  assert.equal(after.orbit, closed.orbit, 'The reach zone outlived the Scene Builder');
+  assert.equal(after.head, closed.head);
+
+  await page.locator('#scene-builder-open').click();
+  await page.locator('#sb-clear').click();
+  await holds(0);
+  assert.equal(await page.locator('#sb-status').isVisible(), false);
+  // A click places the object within reach.
+  await page.locator('#sb-grid .sb-card[data-object="blue_block"]').click();
+  await holds(1);
+  assert(isWithinReachZone((await page.evaluate(() => window.ymir!.state().sample.objectPoses[0])).slice(0, 2) as [number, number], ground));
+  assert.equal(await page.locator('#sb-status').isVisible(), false);
+  // A drop lands where the operator lets go: here at the first point of the stage's middle row that the hint names.
+  const hint = 'Outside arm reach zone (still allowed)';
+  const dropped = await page.evaluate((hint) => {
+    const transfer = new DataTransfer(),
+      stage = document.getElementById('stage')!,
+      box = stage.getBoundingClientRect();
+    const send = (type: string, x: number) =>
+      stage.dispatchEvent(
+        new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: x, clientY: box.top + box.height / 2 })
+      );
+    document
+      .querySelector('#sb-grid .sb-card[data-object="red_block"]')!
+      .dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
+    for (let share = 0.5; share < 1; share += 0.02) {
+      const x = box.left + box.width * share;
+      send('dragover', x);
+      if (document.getElementById('sb-status')!.textContent !== hint) continue;
+      send('drop', x);
+      return true;
+    }
+    return false;
+  }, hint);
+  assert(dropped, 'No point of the stage is outside the reach zone');
+  await holds(2);
+  const outside = await page.evaluate(() => window.ymir!.state().sample.objectPoses[1].slice(0, 3));
+  assert(!isWithinReachZone(outside as [number, number, number], ground), `The drop was pulled into reach: ${outside}`);
+  assert(Math.abs(outside[2] - 0.5255) < 2e-3);
+  assert.equal(await page.locator('#sb-status').innerText(), hint);
+  assert.equal(await page.locator('#sb-status').getAttribute('data-tone'), 'neutral');
+  await page.screenshot({ path: join(out, 'scene-builder-reach-zone.png') });
+  // The hint goes with the selection.
+  await page.locator('#sb-placed-list [data-select-obj="blue_block"]').click();
+  assert.equal(await page.locator('#sb-status').isVisible(), false);
+  assert(await page.locator('#message').isHidden());
+  assert.deepEqual(errors, []);
+  return { zoneM: reachZoneOf(ground), outside };
+});
 // The push task without its actions: the robot holds still and the block stays.
 const failedPath = join(root, 'examples/push.json');
 const negative = await cli(['run', failedPath, '--record', join(out, 'failure.json')]);
@@ -970,6 +1045,7 @@ const report = {
   stationReplayGeometry: true,
   extension: extended,
   sceneBuilderInstances: instances,
+  sceneBuilderReachZone: reachZone,
   gloveGrip: gripped.gloveGrip,
 };
 await Bun.write(join(out, 'acceptance.json'), JSON.stringify(report, null, 2) + '\n');

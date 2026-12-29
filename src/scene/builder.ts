@@ -34,6 +34,12 @@ export interface SandboxObject {
 
 const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
+export type BoundsXY = [[number, number], [number, number]];
+// The tabletop that the two ROKAE-Wuji arms reach on the 0.84 x 1.24 m workstation table, as [low, high] XY corners.
+export const DEFAULT_REACH_ZONE_M: BoundsXY = [[0.34, -0.42], [0.74, 0.42]];
+// How far a placed footprint stays from the table's edge.
+const tableMarginM = 0.015;
+
 // The name of one more instance of a catalog object in a scene: the object's own name while no object of the scene
 // has it, and then the name with the least number from 2 that leaves it free, as red_block_2. A name is at most 32
 // characters, so a long catalog name gives way to the number.
@@ -172,7 +178,7 @@ export function clampXYToTable(
   const { tableAreaM } = tableOf(ground);
   const [[tx0, ty0], [tx1, ty1]] = tableAreaM;
   const fp = objectFootprintOffsets(entry, yawRad, rollRad ?? 0, pitchRad ?? 0);
-  const margin = 0.015;
+  const margin = tableMarginM;
   const loX = tx0 - fp.minX + margin;
   const hiX = tx1 - fp.maxX - margin;
   const loY = ty0 - fp.minY + margin;
@@ -180,6 +186,56 @@ export function clampXYToTable(
   const cx = loX <= hiX ? Math.min(hiX, Math.max(loX, x)) : (tx0 + tx1) / 2;
   const cy = loY <= hiY ? Math.min(hiY, Math.max(loY, y)) : (ty0 + ty1) / 2;
   return [round4(cx), round4(cy)];
+}
+
+// The part of the table that the arms reach. A table that the default zone misses offers all of its inset area.
+export function reachZoneOf(ground: SceneGround): BoundsXY {
+  const { tableAreaM } = tableOf(ground);
+  // Rounds inward to the 0.1 mm grid of placed positions, so that a position clamped to an edge is within the zone.
+  const inset = [0, 1].map((axis) => {
+    const low = Math.ceil((tableAreaM[0][axis] + tableMarginM) * 1e4 - 1e-6) / 1e4;
+    const high = Math.floor((tableAreaM[1][axis] - tableMarginM) * 1e4 + 1e-6) / 1e4;
+    const middle = round4((tableAreaM[0][axis] + tableAreaM[1][axis]) / 2);
+    return low <= high ? [low, high] : [middle, middle];
+  });
+  const shared = inset.map(([low, high], axis) => [
+    Math.max(low, DEFAULT_REACH_ZONE_M[0][axis]),
+    Math.min(high, DEFAULT_REACH_ZONE_M[1][axis]),
+  ]);
+  const [x, y] = shared.every(([low, high]) => low < high) ? shared : inset;
+  return [[x[0], y[0]], [x[1], y[1]]];
+}
+
+export function isWithinReachZone(
+  positionM: readonly [number, number, ...number[]],
+  ground: SceneGround,
+): boolean {
+  const [low, high] = reachZoneOf(ground);
+  return [0, 1].every((axis) => positionM[axis] >= low[axis] - 1e-9 && positionM[axis] <= high[axis] + 1e-9);
+}
+
+// The nearest point whose whole footprint is in the reach zone, or on an axis where the footprint is too long, whose
+// center is. The table's own limits come last: a footprint never hangs over the edge.
+export function clampXYToReachZone(
+  entry: WorkcellObjectEntry,
+  x: number,
+  y: number,
+  ground: SceneGround,
+  yawRad = 0,
+  rollRad?: number,
+  pitchRad?: number,
+): [number, number] {
+  const [zoneLow, zoneHigh] = reachZoneOf(ground);
+  const fp = objectFootprintOffsets(entry, yawRad, rollRad ?? 0, pitchRad ?? 0);
+  const clampAxis = (v: number, axis: 0 | 1, min: number, max: number) => {
+    let low = Math.max(zoneLow[axis], zoneLow[axis] - min);
+    let high = Math.min(zoneHigh[axis], zoneHigh[axis] - max);
+    if (low > high) [low, high] = [zoneLow[axis], zoneHigh[axis]];
+    return Math.min(high, Math.max(low, v));
+  };
+  return clampXYToTable(
+    entry, clampAxis(x, 0, fp.minX, fp.maxX), clampAxis(y, 1, fp.minY, fp.maxY), ground, yawRad, rollRad, pitchRad,
+  );
 }
 
 export function toPlacement(obj: SandboxObject): Placement {
@@ -293,6 +349,9 @@ export function rotateSandboxObject(
   return { objects: transformGroup(objects, obj, rotated), rotated };
 }
 
+// Where a search may put an object: anywhere on the table, or only where the arms reach.
+export type PlacementBounds = 'table' | 'reach';
+
 export function findFreeSpotForExisting(
   objects: SandboxObject[],
   name: string,
@@ -300,15 +359,24 @@ export function findFreeSpotForExisting(
   spec: Workcell,
   ground: SceneGround,
   yawRad?: number,
+  options: { bounds?: PlacementBounds } = {},
 ): SandboxObject[] | undefined {
-  return searchSpiral(preferredXY, (x, y) => {
-    const next = moveSandboxObject(objects, name, [x, y], spec, ground, { yawRad, detachFromGroup: true });
+  const obj = objects.find((o) => o.name === name);
+  const entry = obj && catalogEntry(spec, obj);
+  if (!obj || !entry) return undefined;
+  const reach = options.bounds === 'reach';
+  return searchWithin(preferredXY, ground, options.bounds, (x, y) => {
+    const xy: [number, number] = reach
+      ? clampXYToReachZone(entry, x, y, ground, yawRad ?? obj.yawRad, obj.rollRad, obj.pitchRad)
+      : [x, y];
+    const next = moveSandboxObject(objects, name, xy, spec, ground, { yawRad, detachFromGroup: true });
+    if (reach && next && !isWithinReachZone(next.moved.positionM, ground)) return undefined;
     return next && validateSandboxObjects(next.objects, spec, ground).ok ? next.objects : undefined;
   });
 }
 
 // A free spot for one more object of the catalog entry, nearest the preferred point. `instance` names the object and
-// gives its color where it is not the catalog object under its own name.
+// gives its color where it is not the catalog object under its own name, and `bounds` limits where the spot may be.
 export function findFreeSpot(
   entry: WorkcellObjectEntry,
   existing: SandboxObject[],
@@ -316,7 +384,7 @@ export function findFreeSpot(
   ground: SceneGround,
   preferredXY?: [number, number],
   yawRad = 0,
-  instance: { name?: string; color?: string } = {},
+  instance: { name?: string; color?: string; bounds?: PlacementBounds } = {},
 ): SandboxObject | undefined {
   const name = instance.name ?? entry.name;
   const identity = {
@@ -330,12 +398,29 @@ export function findFreeSpot(
   const centerY = (ty0 + ty1) / 2;
   const z = restingZ(entry, tableTopM, yawRad);
 
-  return searchSpiral(preferredXY ?? [centerX, centerY], (x, y) => {
-    const [cx, cy] = clampXYToTable(entry, x, y, ground, yawRad);
+  const reach = instance.bounds === 'reach';
+  const clamp = reach ? clampXYToReachZone : clampXYToTable;
+  return searchWithin(preferredXY ?? [centerX, centerY], ground, instance.bounds, (x, y) => {
+    const [cx, cy] = clamp(entry, x, y, ground, yawRad);
+    if (reach && !isWithinReachZone([cx, cy], ground)) return undefined;
     const candidate: SandboxObject = { ...identity, positionM: [cx, cy, z], yawRad: round4(yawRad) };
     if (validateSandboxObjects([...existing, candidate], spec, ground).ok) return candidate;
     return undefined;
   });
+}
+
+// A spiral around a corner of the reach zone ends short of the far corner, so a search of the zone that finds nothing
+// near the preferred point runs again from the zone's center.
+function searchWithin<T>(
+  preferredXY: [number, number],
+  ground: SceneGround,
+  bounds: PlacementBounds | undefined,
+  tryAt: (x: number, y: number) => T | undefined,
+): T | undefined {
+  const found = searchSpiral(preferredXY, tryAt);
+  if (found || bounds !== 'reach') return found;
+  const [[x0, y0], [x1, y1]] = reachZoneOf(ground);
+  return searchSpiral([(x0 + x1) / 2, (y0 + y1) / 2], tryAt);
 }
 
 function searchSpiral<T>([baseX, baseY]: [number, number], tryAt: (x: number, y: number) => T | undefined): T | undefined {

@@ -3,13 +3,15 @@ import { tableOf, type SceneGround } from '../sim/scene';
 import type { Task } from '../task/task';
 import {
   buildSandboxTask,
-  clampXYToTable,
+  clampXYToReachZone,
   findFreeSpot,
   findFreeSpotForExisting,
+  isWithinReachZone,
   listCatalogObjects,
   nextInstanceName,
   objectCategories,
   placeInsideContainer,
+  reachZoneOf,
   restingZ,
   validateSandboxObjects,
   type ObjectCategory,
@@ -101,7 +103,7 @@ export const sceneAgentTools = [
     type: 'function' as const,
     function: {
       name: 'get_scene',
-      description: 'Inspect the objects currently placed on the tabletop, their coordinates, yaw, and table reach bounds.',
+      description: 'Inspect the objects currently placed on the tabletop, their coordinates and yaw, the table bounds (tableAreaM), and the robot reach zone (reachZoneM) that every placement must stay inside.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -110,7 +112,7 @@ export const sceneAgentTools = [
     function: {
       name: 'set_scene',
       description:
-        'Replace the tabletop layout with a validated list of object placements, set the task id and manipulation prompt, and immediately update the live 3D scene. Repeat a catalog name to place several instances of it: the first keeps the catalog name and the others are named NAME_2, NAME_3, ... in order. Automatically repairs minor overlaps and reports the placed instance names and any skipped items.',
+        'Replace the tabletop layout with a validated list of object placements, set the task id and manipulation prompt, and immediately update the live 3D scene. Repeat a catalog name to place several instances of it: the first keeps the catalog name and the others are named NAME_2, NAME_3, ... in order. Every placement must be inside reachZoneM: coordinates outside it are moved into it. Automatically repairs minor overlaps and reports the placed instance names and any skipped items.',
       parameters: {
         type: 'object',
         required: ['placements'],
@@ -125,8 +127,8 @@ export const sceneAgentTools = [
               required: ['name'],
               properties: {
                 name: { type: 'string', description: 'Exact catalog object name. Repeat it in another placement for another instance' },
-                x: { type: 'number', description: 'Table X in meters (comfortable reach 0.42..0.70)' },
-                y: { type: 'number', description: 'Table Y in meters (+Y robot left, -Y robot right, reach -0.28..0.28)' },
+                x: { type: 'number', description: 'Table X in meters, inside the x range of reachZoneM' },
+                y: { type: 'number', description: 'Table Y in meters (+Y robot left, -Y robot right), inside the y range of reachZoneM' },
                 yawDeg: { type: 'number', description: 'Yaw rotation around Z in degrees' },
                 inside: { type: 'string', description: 'Exact name of a container already in placements to place this item inside: its catalog name, or NAME_2, NAME_3, ... for a later instance' },
               },
@@ -141,15 +143,15 @@ export const sceneAgentTools = [
     function: {
       name: 'place_object',
       description:
-        'Add or move a single object on the table or inside an existing container without clearing other objects. The name of an object on the table moves it. A catalog name that is not on the table adds it, and with `another` it adds one more instance, named NAME_2, NAME_3, ...',
+        'Add or move a single object on the table or inside an existing container without clearing other objects. The placement must be inside reachZoneM: coordinates outside it are moved into it and reported as `adjusted`. The name of an object on the table moves it. A catalog name that is not on the table adds it, and with `another` it adds one more instance, named NAME_2, NAME_3, ...',
       parameters: {
         type: 'object',
         required: ['name'],
         properties: {
           name: { type: 'string', description: 'Exact catalog object name, or the name of an instance on the table' },
           another: { type: 'boolean', description: 'Add one more instance of the catalog object even if one is on the table' },
-          x: { type: 'number', description: 'Optional table X in meters' },
-          y: { type: 'number', description: 'Optional table Y in meters' },
+          x: { type: 'number', description: 'Optional table X in meters, inside the x range of reachZoneM' },
+          y: { type: 'number', description: 'Optional table Y in meters, inside the y range of reachZoneM' },
           yawDeg: { type: 'number', description: 'Optional yaw in degrees' },
           inside: { type: 'string', description: 'Optional container name already on the table' },
         },
@@ -177,6 +179,8 @@ const INLINE_CATALOG_LIMIT = 40;
 export function buildSceneComposeMessages(req: SceneComposeRequest): SceneChatMessage[] {
   const { tableTopM, tableAreaM } = tableOf(req.ground);
   const [[tx0, ty0], [tx1, ty1]] = tableAreaM;
+  const reachZoneM = reachZoneOf(req.ground);
+  const [[rx0, ry0], [rx1, ry1]] = reachZoneM;
   const catalog = listCatalogObjects(req.spec);
   const selectedSet = new Set(req.selectedAssets ?? []);
 
@@ -204,7 +208,8 @@ export function buildSceneComposeMessages(req: SceneComposeRequest): SceneChatMe
     'You are the Ymir Scene Builder Agent for a dual-arm tabletop manipulation simulator.',
     'Coordinate frame: robot stands at x=0 facing +X. +Y is robot left, -Y is robot right, +Z is up.',
     `Table bounds (meters): x in [${tx0.toFixed(3)}, ${tx1.toFixed(3)}], y in [${ty0.toFixed(3)}, ${ty1.toFixed(3)}], surface top z=${tableTopM.toFixed(3)}.`,
-    'Comfortable dual-arm reach zone: x in [0.42, 0.70], y in [-0.28, 0.28]. Leave at least 4 cm separation between outer edges unless placing an item inside a container.',
+    `Robot reach zone reachZoneM=${JSON.stringify(reachZoneM)} (meters): x in [${rx0}, ${rx1}], y in [${ry0}, ${ry1}]. All placements must remain inside reachZoneM, even where the table is larger. Positions outside it are moved into it.`,
+    'Leave at least 4 cm separation between outer edges unless placing an item inside a container.',
     'Workflow:',
     '1. If you need assets not already listed below, call `search_catalog` to discover exact catalog object names and sizes.',
     '2. Call `set_scene` (for a new layout) or `place_object`/`remove_object` (for incremental edits) to build and validate the scene live.',
@@ -354,7 +359,9 @@ export function materializeScenePlan(plan: SceneComposePlan, req: SceneComposeRe
 
     const prefX = item.x ?? 0.54;
     const prefY = item.y ?? 0;
-    const [cx, cy] = clampXYToTable(entry, prefX, prefY, req.ground, yawRad);
+    const [cx, cy] = clampXYToReachZone(entry, prefX, prefY, req.ground, yawRad);
+    const requested = item.x !== undefined || item.y !== undefined;
+    const notes = requested && !isWithinReachZone([prefX, prefY], req.ground) ? ['moved into robot reach zone'] : [];
     const z = restingZ(entry, tableTopM, yawRad);
     const direct: SandboxObject = {
       ...instance,
@@ -364,20 +371,24 @@ export function materializeScenePlan(plan: SceneComposePlan, req: SceneComposeRe
       ...(validJoints && Object.keys(validJoints).length > 0 && { joints: validJoints }),
     };
 
-    if (validateSandboxObjects([...objects, direct], req.spec, req.ground).ok) {
+    if (
+      isWithinReachZone(direct.positionM, req.ground) &&
+      validateSandboxObjects([...objects, direct], req.spec, req.ground).ok
+    ) {
       objects = [...objects, direct];
+      if (notes.length) repaired.push(`${name}: ${notes.join(', ')}`);
       continue;
     }
 
-    const free = findFreeSpot(entry, objects, req.spec, req.ground, [cx, cy], yawRad, instance);
+    const free = findFreeSpot(entry, objects, req.spec, req.ground, [cx, cy], yawRad, { ...instance, bounds: 'reach' });
     if (free) {
       objects = [
         ...objects,
         ...(validJoints && Object.keys(validJoints).length > 0 ? [{ ...free, joints: validJoints }] : [free]),
       ];
-      repaired.push(`${name}: nudged to nearest collision-free spot`);
+      repaired.push(`${name}: ${[...notes, 'nudged to nearest collision-free spot'].join(', ')}`);
     } else {
-      skipped.push({ name, reason: 'no collision-free space on table' });
+      skipped.push({ name, reason: 'no collision-free space within robot reach zone' });
     }
   }
 
@@ -512,6 +523,7 @@ export async function runSceneAgent(
           prompt: prompt ?? null,
           tableTopM,
           tableAreaM,
+          reachZoneM: reachZoneOf(req.ground),
           objects: objects.map((o) => ({
             name: o.name,
             ...(assetOf(o) !== o.name && { asset: assetOf(o) }),
@@ -576,6 +588,7 @@ export async function runSceneAgent(
         }
         let ok = false;
         let errMsg = '';
+        let adjusted: { adjusted: string; reachZoneM: ReturnType<typeof reachZoneOf>; x: number; y: number } | undefined;
         const placedName = onTable ? onTable.name : nextInstanceName(entry.name, objects);
         if (inside && objects.some((o) => o.name === inside)) {
           const res = placeInsideContainer(placedName, inside, objects, req.spec, req.ground, { asset: entry.name });
@@ -592,28 +605,33 @@ export async function runSceneAgent(
             typeof args.x === 'number' && typeof args.y === 'number' ? [args.x, args.y] : undefined;
           if (existing) {
             const xy: [number, number] = pref ?? [existing.positionM[0], existing.positionM[1]];
-            const next = findFreeSpotForExisting(objects, existing.name, xy, req.spec, req.ground, yawRad);
+            const next = findFreeSpotForExisting(objects, existing.name, xy, req.spec, req.ground, yawRad, { bounds: 'reach' });
             if (next) {
               objects = next;
               ok = true;
             }
           } else {
-            const xy = pref && clampXYToTable(entry, pref[0], pref[1], req.ground, yawRad);
-            const candidate = findFreeSpot(entry, objects, req.spec, req.ground, xy, yawRad, { name: placedName });
+            const xy = pref && clampXYToReachZone(entry, pref[0], pref[1], req.ground, yawRad);
+            const candidate = findFreeSpot(entry, objects, req.spec, req.ground, xy, yawRad, { name: placedName, bounds: 'reach' });
             if (candidate) {
               objects = [...objects, candidate];
               ok = true;
             }
           }
-          if (!ok) errMsg = 'No free space on table';
+          if (!ok) errMsg = 'No collision-free space within robot reach zone';
+          const from = pref ?? existing?.positionM;
+          if (ok && from && !isWithinReachZone(from, req.ground)) {
+            const [x, y] = objects.find((o) => o.name === placedName)!.positionM;
+            adjusted = { adjusted: 'moved into robot reach zone', reachZoneM: reachZoneOf(req.ground), x, y };
+          }
         }
         if (ok) {
           sceneMutated = true;
           emit({ type: 'scene_update', objects, id: sceneId, prompt, notes });
           await options.onSceneUpdate?.(objects, { id: sceneId, prompt, notes });
         }
-        emit({ type: 'tool_result', name: call.name, summary: ok ? 'placed' : errMsg, ok });
-        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(ok ? { ok: true, name: placedName } : { ok: false, error: errMsg }) });
+        emit({ type: 'tool_result', name: call.name, summary: ok ? (adjusted ? `placed, ${adjusted.adjusted}` : 'placed') : errMsg, ok });
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(ok ? { ok: true, name: placedName, ...adjusted } : { ok: false, error: errMsg }) });
         continue;
       }
 
