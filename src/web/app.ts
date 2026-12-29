@@ -1394,12 +1394,14 @@ async function load(
 ) {
   const replay = isRecording(input);
   if (replay && evaluationLocked()) throw new Error(t('resetToChange'));
-  // A task opens with the model policy where the station has one, and so does a task automation asks a teacher for
-  // that has none. Without a model policy, and for a scene without a goal, the robot holds still or plays actions.
+  // A task opens with the model policy where the station has one, with or without a success rule. Without a model
+  // policy the robot holds still or plays actions. A teacher drives only the scored tasks it registers for.
   if (isObject(input) && !replay) {
-    const judged = isObject(input.success);
-    if (policy === 'natura-1' || (policy === 'teacher' && !(judged && teaches(String(input.id)))))
-      policy = judged && spec.station.controller !== undefined ? 'natura-1' : 'actions';
+    const modelled = spec.station.controller !== undefined,
+      judged = isObject(input.success);
+    if (policy === 'natura-1' && !modelled) policy = 'actions';
+    else if (policy === 'teacher' && !(judged && teaches(String(input.id))))
+      policy = judged && modelled ? 'natura-1' : 'actions';
   }
   const loadWorkspace: WorkspaceMode | undefined = replay
     ? 'replay'
@@ -1854,21 +1856,36 @@ async function removeTask(key: string) {
   if (presetId === key) await chooseTask(opening);
   else populate();
 }
+// A scene file opens as a task that only sets the scene: it has no instruction and nothing is judged.
+const isSceneFile = (input: unknown): input is Record<string, unknown> =>
+  isObject(input) && !('robot' in input) && !('format' in input) && ('surfaces' in input || 'extends' in input);
+const sceneTask = (scene: Record<string, unknown>, fileName: string) => ({
+  schemaVersion: 1,
+  id: typeof scene.id === 'string' ? scene.id : fileName.replace(/\.json$/, ''),
+  robot: robotOf(spec),
+  scene,
+  episodes: { seeds: [0] },
+});
+// The policy an imported file opens with. In Evaluate a bare scene opens with the robot holding still, and the
+// operator may leave Script debug for the model policy.
+function importPolicy(sceneOnly: boolean): Mode {
+  if (workspace === 'teleop' || workspace === 'agent') return 'teleop';
+  if (sceneOnly) return 'actions';
+  return evaluation ? modeOf(evaluation) : evaluationPolicy;
+}
+// The policy a Scene Builder scene opens with: in Evaluate the model policy, unless the operator is in Script debug.
+function builderPolicy(): Mode {
+  if (workspace === 'teleop' || workspace === 'agent') return 'teleop';
+  return evaluation && modeOf(evaluation) === 'actions' ? 'actions' : evaluationPolicy;
+}
 async function importFile(file: File, expected?: WorkspaceMode) {
   if (evaluationLocked()) throw new Error(t('resetToChange'));
   await changeSetup(async () => {
     const raw = await file.text();
     if (operatorBlocked()) throw new Error(controlLine());
-    let input: unknown = JSON.parse(raw);
-    // A scene file opens as a task that only sets the scene: the robot holds still and nothing is judged.
-    if (isObject(input) && !('robot' in input) && !('format' in input) && ('surfaces' in input || 'extends' in input))
-      input = {
-        schemaVersion: 1,
-        id: typeof input.id === 'string' ? input.id : file.name.replace(/\.json$/, ''),
-        robot: robotOf(spec),
-        scene: input,
-        episodes: { seeds: [0] },
-      };
+    const parsed: unknown = JSON.parse(raw);
+    const sceneOnly = isSceneFile(parsed);
+    const input: unknown = sceneOnly ? sceneTask(parsed, file.name) : parsed;
     const replay = isRecording(input);
     if (expected === 'replay' && !replay) throw new Error(t('needRecord'));
     // A joint actions file plays on the task that is open, as the sequence Script debug edits.
@@ -1880,10 +1897,8 @@ async function importFile(file: File, expected?: WorkspaceMode) {
     }
     if (expected === 'evaluation' && replay) throw new Error(t('needTask'));
     const key = replay ? 'custom' : taskKey(input);
-    const liveTeleop = workspace === 'teleop' || workspace === 'agent';
-    const nextPolicy: Mode = liveTeleop ? 'teleop' : evaluation ? modeOf(evaluation) : evaluationPolicy;
     const target = workspace === 'agent' ? 'agent' : undefined;
-    await load(input, undefined, key, nextPolicy, undefined, file.name, undefined, target);
+    await load(input, undefined, key, importPolicy(sceneOnly), undefined, file.name, undefined, target);
     if (!replay) remember(key, input);
   });
 }
@@ -1895,23 +1910,17 @@ async function importFiles(files: FileList | File[], expected?: WorkspaceMode) {
   await changeSetup(async () => {
     const texts = await Promise.all(list.map((file) => file.text()));
     if (operatorBlocked()) throw new Error(controlLine());
-    const importedBatch: { key: string; input: unknown; name: string }[] = [];
+    const importedBatch: { key: string; input: unknown; name: string; sceneOnly: boolean }[] = [];
     let firstError: unknown;
     for (const [i, file] of list.entries()) {
       try {
-        let input: unknown = JSON.parse(texts[i]);
-        if (isObject(input) && !('robot' in input) && !('format' in input) && ('surfaces' in input || 'extends' in input))
-          input = {
-            schemaVersion: 1,
-            id: typeof input.id === 'string' ? input.id : file.name.replace(/\.json$/, ''),
-            robot: robotOf(spec),
-            scene: input,
-            episodes: { seeds: [0] },
-          };
+        const parsed: unknown = JSON.parse(texts[i]);
+        const sceneOnly = isSceneFile(parsed);
+        const input: unknown = sceneOnly ? sceneTask(parsed, file.name) : parsed;
         if (isRecording(input) || isActions(input)) continue;
         await request({ type: 'validateLoad', input });
         if (operatorBlocked()) throw new Error(controlLine());
-        importedBatch.push({ key: taskKey(input), input, name: file.name });
+        importedBatch.push({ key: taskKey(input), input, name: file.name, sceneOnly });
       } catch (error) {
         if (operatorBlocked()) throw new Error(controlLine());
         firstError ??= error;
@@ -1921,10 +1930,8 @@ async function importFiles(files: FileList | File[], expected?: WorkspaceMode) {
     for (const entry of importedBatch) remember(entry.key, entry.input);
     if (importedBatch.length) {
       const first = importedBatch[0];
-      const liveTeleop = workspace === 'teleop' || workspace === 'agent';
-      const nextPolicy: Mode = liveTeleop ? 'teleop' : evaluation ? modeOf(evaluation) : evaluationPolicy;
       const target = workspace === 'agent' ? 'agent' : undefined;
-      await load(first.input, undefined, first.key, nextPolicy, undefined, first.name, undefined, target);
+      await load(first.input, undefined, first.key, importPolicy(first.sceneOnly), undefined, first.name, undefined, target);
       if (pickerOpen()) renderTaskPicker(true);
     }
     if (firstError) report(firstError);
@@ -2334,15 +2341,14 @@ function bindUI() {
     thumbnails: thumbnailRenderer,
     onApplyLiveScene: async (task) => {
       requireOperator();
-      const nextPolicy: Mode = workspace === 'teleop' || workspace === 'agent' ? 'teleop' : 'actions';
-      await load(task, 0, 'custom', nextPolicy, task.horizonTicks, undefined, undefined, workspace === 'replay' ? 'evaluation' : workspace);
+      await load(task, 0, 'custom', builderPolicy(), task.horizonTicks, undefined, undefined, workspace === 'replay' ? 'evaluation' : workspace);
     },
     onSaveTask: async (task) => {
       requireOperator();
       const key = taskKey(task);
+      await load(task, 0, key, builderPolicy(), task.horizonTicks, undefined, undefined, workspace === 'replay' ? 'evaluation' : workspace);
+      // Only a task that loads joins the list and the browser's storage.
       remember(key, task);
-      const nextPolicy: Mode = workspace === 'teleop' || workspace === 'agent' ? 'teleop' : 'actions';
-      await load(task, 0, key, nextPolicy, task.horizonTicks, undefined, undefined, workspace === 'replay' ? 'evaluation' : workspace);
       populate();
     },
     onRewritePrompt: async (onStatus) => {

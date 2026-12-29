@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Page } from 'playwright-core';
 import { inWorkbench } from '../src/host/browser';
 import { groundOf, localManifest, localPhysics, root } from '../src/host/local';
 import { isWithinReachZone, reachZoneOf } from '../src/scene/builder';
@@ -694,6 +695,14 @@ const results = await inWorkbench(async (page) => {
   await page.waitForFunction(() => window.ymir!.state().done);
   assert.equal(await page.evaluate(() => window.ymir!.state().result.success), undefined);
   assert.equal(await page.locator('#result-title').innerText(), '已结束');
+  // The operator may still hand the scene to the model policy: leaving Script debug switches to it.
+  await page.locator('#reset').click();
+  await page.waitForFunction(() => window.ymir!.state().sample.tick === 0);
+  await page.locator('#script-mode').click();
+  await page.locator('#natura-1-settings').waitFor();
+  assert(await modelPolicy());
+  assert(await page.locator('#script-mode').isHidden());
+  assert.equal(await page.evaluate(() => window.ymir!.state().result.task), 'one-block');
   // Simplified VLM settings dialog stores model picks in localStorage only (no URL/API key inputs) and syncs Agent picker.
   await page.locator('#settings-open').click();
   await page.locator('#settings-modal').waitFor({ state: 'visible' });
@@ -941,7 +950,13 @@ const instances = await inWorkbench(async (page) => {
   await holds(4);
   assert.equal(await count(), 4);
   assert(await page.locator('#message').isHidden());
-  // The scene the workbench runs names each instance and its asset, and its recording keeps them.
+  // The scene the workbench runs names each instance and its asset, and its recording keeps them. The built scene has
+  // the model policy, which owns the clock, so Script debug steps it here.
+  assert(await page.locator('#script-mode').isHidden());
+  await page.locator('#inspect').click();
+  await page.locator('#script-debug').check();
+  await page.locator('#script-mode').waitFor();
+  await page.keyboard.press('Escape');
   await page.evaluate(() => window.ymir!.step(120));
   const recording = await page.evaluate(() => window.ymir!.recording(undefined, { partial: true }));
   const placed = recording.spec.scene.objects.map((o) => [o.name, o.asset ?? null]);
@@ -1028,6 +1043,125 @@ const reachZone = await inWorkbench(async (page) => {
   assert.deepEqual(errors, []);
   return { zoneM: reachZoneOf(ground), outside };
 });
+// Refuses the page's next load, as a scene the simulator cannot open does.
+const refuseLoad = (page: Page) =>
+  page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: { request?: { type?: string } }, ...rest: []) {
+      if (message.request?.type === 'load') {
+        Worker.prototype.postMessage = post;
+        throw new Error('The load was refused');
+      }
+      return post.call(this, message, ...rest);
+    } as typeof post;
+  });
+// A scene built in Evaluate has no success rule and still runs with the model policy, during the edits and once saved.
+// Script debug opens on it and closes again. Save fits the typed name to a task id, and a failed save says so.
+const saved = await inWorkbench(async (page) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const holds = (n: number) => page.waitForFunction((n) => window.ymir!.state().sample.objectPoses.length === n, n);
+  const modelPolicy = async () => {
+    await page.locator('#natura-1-settings').waitFor();
+    assert(await page.locator('#policy').isVisible());
+    assert(await page.locator('#script-mode').isHidden());
+    assert.equal(await page.locator('#script-debug').isChecked(), false);
+  };
+  const build = async () => {
+    await page.locator('#scene-builder-open').click();
+    await page.locator('#scene-builder-pane').waitFor();
+    await page.locator('#sb-clear').click();
+    await holds(0);
+    await page.locator('#sb-grid .sb-card[data-object="blue_block"]').click();
+    await holds(1);
+  };
+  const save = async (name: string, id: string) => {
+    await page.locator('#sb-task-id').fill(name);
+    await page.locator('#sb-save').click();
+    await page.locator('#scene-builder-pane').waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => window.ymir!.state().result.task), id);
+    assert.equal(await page.locator('#tasks [aria-current="true"]').getAttribute('data-task'), 'file:' + id);
+    assert(await page.locator('#message').isHidden());
+  };
+  await page.locator('#inspect').click();
+  await build();
+  await modelPolicy();
+  const long = 'n'.repeat(80);
+  await save(long, long.slice(0, 64));
+  await modelPolicy();
+  await page.locator('#script-debug').check();
+  await page.locator('#script-mode').waitFor();
+  assert(await page.locator('#natura-1-settings').isHidden());
+  await page.locator('#script-mode').click();
+  await modelPolicy();
+  // A scene built under Script debug stays there.
+  await page.locator('#script-debug').check();
+  await page.locator('#script-mode').waitFor();
+  await build();
+  assert(await page.locator('#script-mode').isVisible());
+  await save('__leading underscore', 'leading-underscore');
+  assert(await page.locator('#script-mode').isVisible());
+  await page.locator('#script-mode').click();
+  await modelPolicy();
+  // A save that does not load leaves the Scene Builder open with the reason, and stores no task.
+  const stored = () => page.evaluate(() => JSON.stringify(localStorage));
+  await build();
+  const before = await stored();
+  await refuseLoad(page);
+  await page.locator('#sb-task-id').fill('refused');
+  await page.locator('#sb-save').click();
+  await page.locator('#sb-status[data-tone="error"]').waitFor();
+  assert.equal(await page.locator('#sb-status').innerText(), 'The load was refused');
+  assert(await page.locator('#scene-builder-pane').isVisible());
+  assert.equal(await stored(), before);
+  assert.equal(await page.locator('#tasks [data-task="file:refused"]').count(), 0);
+  // The next attempt succeeds.
+  await page.locator('#sb-save:enabled').waitFor();
+  await save('refused', 'refused');
+  assert.deepEqual(errors, []);
+  return await page.locator('#tasks [data-task^="file:"]').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.task));
+});
+// The Scene Builder's agent, with the VLM's replies held here. A reply that calls no tool still applies the scene, a
+// scene that does not load keeps its error, and Save stops a run under way.
+await inWorkbench(
+  async (page) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const reply = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'It is already tidy.' } }] })}\n\ndata: [DONE]\n\n`;
+    await page.route('**/vlm/chat', (route) =>
+      route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream' }, body: reply })
+    );
+    const status = page.locator('#sb-status');
+    await page.locator('#scene-builder-open').click();
+    await page.locator('#sb-ai-prompt').fill('Tidy the table');
+    await page.locator('#sb-ai-go').click();
+    await page.locator('#sb-status[data-tone="ok"]').waitFor();
+    assert.equal(await page.evaluate(() => window.ymir!.state().result.task), 'custom-scene');
+    assert(await page.locator('#sb-save').isEnabled());
+    await refuseLoad(page);
+    await page.locator('#sb-ai-go').click();
+    await page.locator('#sb-log-dot[data-state="error"]').waitFor();
+    await page.locator('#sb-ai-compose:enabled').waitFor({ state: 'attached' });
+    assert.equal(await status.innerText(), 'The load was refused');
+    assert.equal(await status.getAttribute('data-tone'), 'error');
+    // This reply never comes.
+    await page.unroute('**/vlm/chat');
+    let asked!: () => void;
+    const pending = new Promise<void>((resolve) => (asked = resolve));
+    await page.route('**/vlm/chat', () => asked());
+    await page.locator('#sb-ai-go').click();
+    await pending;
+    await page.locator('#sb-task-id').fill('saved-mid-run');
+    await page.locator('#sb-save').click();
+    await page.locator('#scene-builder-pane').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#tasks [aria-current="true"]').getAttribute('data-task'), 'file:saved-mid-run');
+    assert.deepEqual(errors, []);
+  },
+  undefined,
+  undefined,
+  undefined,
+  { baseUrl: 'http://127.0.0.1:9/v1', model: 'held' }
+);
 // The push task without its actions: the robot holds still and the block stays.
 const failedPath = join(root, 'examples/push.json');
 const negative = await cli(['run', failedPath, '--record', join(out, 'failure.json')]);
@@ -1046,6 +1180,7 @@ const report = {
   extension: extended,
   sceneBuilderInstances: instances,
   sceneBuilderReachZone: reachZone,
+  sceneBuilderSaved: saved,
   gloveGrip: gripped.gloveGrip,
 };
 await Bun.write(join(out, 'acceptance.json'), JSON.stringify(report, null, 2) + '\n');

@@ -582,15 +582,30 @@ export function extractSandboxObjects(task: Task, seed: number): SandboxObject[]
   });
 }
 
+// A task id that task.schema.json accepts, from whatever the operator or an agent typed.
+function sandboxTaskId(raw: string | undefined): string {
+  const id = (raw ?? '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^[^a-zA-Z0-9]+/, '')
+    .slice(0, 64)
+    .replace(/-+$/, '');
+  return id || 'custom-scene';
+}
+// As much of a prompt as a task may carry: 4096 UTF-8 bytes, which is also within the schema's 4096 characters. A
+// character is kept whole or left out.
+function sandboxPrompt(raw: string | undefined): string {
+  const prompt = raw?.trim() ?? '';
+  return prompt.slice(0, new TextEncoder().encodeInto(prompt, new Uint8Array(4096)).read).trimEnd();
+}
+
 export function buildSandboxTask(
   ground: SceneGround,
   objects: SandboxObject[],
   spec: Workcell,
   options?: { prompt?: string; horizonTicks?: number; id?: string },
 ): Task {
-  const prompt = options?.prompt?.trim();
-  const rawId = options?.id?.trim() || 'custom-scene';
-  const id = rawId.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'custom-scene';
+  const prompt = sandboxPrompt(options?.prompt);
+  const id = sandboxTaskId(options?.id);
   return {
     schemaVersion: 1,
     id,
