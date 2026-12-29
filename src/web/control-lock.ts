@@ -42,7 +42,6 @@ export const liveWhileAgent: ReadonlySet<string> = new Set([
   'capture',
   'viewport-renderer',
   'ghost',
-  'housing',
   'inspect',
   'close-panel',
   'joint',

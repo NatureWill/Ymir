@@ -60,7 +60,7 @@ import type { CompiledPreviewReply, Envelope, Frame, LiveStreamCommand, Reply, R
 import { TeleopRemote } from './teleop-remote';
 import type { GizmoHit, OverlayDensity } from './teleop-overlay';
 import { isViewportRenderer } from './viewport';
-import { loadHousing } from './robot-housing';
+import { loadHousing, type Shell } from './robot-housing';
 import { loadWood095, type Wood095 } from '../render/studio';
 import { WorkcellView, type CameraPreset, type ViewMode } from './view';
 
@@ -112,6 +112,8 @@ let pickerRows: { key: string; input: unknown }[] = [];
 let view: WorkcellView,
   // The work surface's decoded maps, which every view of the page is built from.
   wood: Wood095,
+  // The decorative housing every view of the page shows in Orbit. Undefined when it could not be loaded.
+  shell: Shell | undefined,
   spec: Workcell,
   session: Session,
   current: Frame,
@@ -202,8 +204,6 @@ const modeOf = ({ policy }: Session): Mode =>
 const evaluationPolicy = 'natura-1';
 // The command ghost stays on until the evaluator turns it off in this browser.
 let ghost = localStorage.getItem('ymir-ghost') !== 'off';
-// The decorative housing of the orbit view is no part of the robot. It stays off until turned on in this browser.
-let housing = localStorage.getItem('ymir-housing') === 'on';
 // Keys sound as they go down until the evaluator mutes them in this browser.
 const sounds = new KeySounds(localStorage.getItem('ymir-sound') === 'off');
 // The joint whose gauge follows its link in the viewport.
@@ -263,13 +263,12 @@ worker.onmessage = ({ data: { id, reply } }: MessageEvent<Envelope>) => {
   if (!id && reply.type === 'ready') {
     view.dispose();
     spec = reply.spec;
-    view = new WorkcellView(el<HTMLCanvasElement>('canvas'), reply.geometry, spec, wood);
+    view = new WorkcellView(el<HTMLCanvasElement>('canvas'), reply.geometry, spec, wood, shell);
     configureRenderer();
     view.inset = viewportInsets();
     view.setHeadInset(viewportInsets());
     view.onDraw = placeChip;
     view.setGhost(ghost);
-    view.setHousing(housing).catch(report);
     view.setMode(mode);
   }
   if (reply.type === 'frame') showFrame(reply.frame);
@@ -964,12 +963,6 @@ function setGhost(on: boolean) {
   localStorage.setItem('ymir-ghost', on ? 'on' : 'off');
   el('ghost').setAttribute('aria-pressed', String(on));
   view.setGhost(on);
-}
-function setHousing(on: boolean) {
-  housing = on;
-  localStorage.setItem('ymir-housing', on ? 'on' : 'off');
-  el('housing').setAttribute('aria-pressed', String(on));
-  return view.setHousing(on);
 }
 // The widths the floating left task panel and right control dock cover. A fit keeps the scene centered between them.
 function viewportInsets() {
@@ -2880,7 +2873,6 @@ function bindUI() {
     placeChip();
   });
   bind('ghost', 'click', () => setGhost(!ghost));
-  bind('housing', 'click', () => setHousing(!housing));
   bind('sound', 'click', () => setSound(sounds.muted));
   // Audio may start only after a gesture on the page.
   for (const type of ['pointerdown', 'keydown'] as const)
@@ -3114,9 +3106,6 @@ function bindUI() {
   });
 }
 async function start() {
-  // The workbench keeps working once the network is offline, so the housing's files arrive while it opens. Without
-  // them it opens all the same, and turning the housing on tries again and reports the failure.
-  const shell = loadHousing().catch(() => {});
   handRemote = new TeleopRemote({
     t,
     report,
@@ -3149,19 +3138,23 @@ async function start() {
   el('app').inert = true;
   // The work surface's maps are part of what the policy's cameras see, so the workbench does not open without them.
   // They are decoded before the first view exists: tick 0 of every view, capture and exposure already shows them.
-  const [ready, maps] = await Promise.all([
+  // The housing is decoration: it arrives before the first view too, but without it the workbench opens undressed.
+  let housingError: unknown;
+  const [ready, maps, housing] = await Promise.all([
     request({
       type: 'init',
       station: new URL(location.href).searchParams.get('station') ?? undefined,
       gloveGrip: new URL(location.href).searchParams.get('gloveGrip') ?? undefined,
     }),
     loadWood095(),
+    loadHousing().catch((error) => void (housingError = error)),
   ]);
   wood = maps;
+  shell = housing ?? undefined;
   if (ready.type !== 'ready') throw new Error('Missing workcell');
   spec = ready.spec;
   listPresets(robotOf(spec));
-  view = new WorkcellView(el<HTMLCanvasElement>('canvas'), ready.geometry, spec, wood);
+  view = new WorkcellView(el<HTMLCanvasElement>('canvas'), ready.geometry, spec, wood, shell);
   configureRenderer();
   view.inset = viewportInsets();
   view.setHeadInset(viewportInsets());
@@ -3178,8 +3171,6 @@ async function start() {
   bindUI();
   view.onDraw = placeChip;
   setGhost(ghost);
-  await shell;
-  await setHousing(housing).catch(report);
   setSound(!sounds.muted);
   el('loading').hidden = true;
   el('app').inert = false;
@@ -3202,10 +3193,11 @@ async function start() {
     recording,
     orbitCapture:(...args)=>view.orbitCapture(...args),
     renderPosesPng: (...args) => view.renderPosesPng(...args),
-    housing: setHousing,
     capture: (mode, pose) => ({ tick: activeFrame().sample.tick, ...view.capture(mode, pose) }),
     sound: () => sounds.state(),
   };
+  // Loading the first task clears the message, and automation takes one shown before window.ymir as a failed start.
+  if (housingError) report(housingError);
 }
 start().catch((error) => {
   el('loading').hidden = true;

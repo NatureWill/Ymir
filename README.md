@@ -90,7 +90,7 @@ bun run sim scene list
 bun run sim rule list
 bun run sim object check blue_block
 bun run sim scene check examples/stack.json
-bun run sim capture examples/stack-three.json --policy teacher --ticks 600 --view orbit --housing --out artifacts/orbit-600.png
+bun run sim capture examples/stack-three.json --policy teacher --ticks 600 --view orbit --out artifacts/orbit-600.png
 ```
 
 To load external object libraries (such as an external task repository prepared with `bun run prepare:assets --assets DIR --id NAME`), pass `YMIR_LIBRARIES`:

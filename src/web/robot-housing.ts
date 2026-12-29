@@ -1,7 +1,7 @@
 import * as T from 'three';
 
-// A decorative exterior for the operator view: the N001 shell, its camera visor and the wordmark on its chest.
-// Physics and the head camera never see it. The files and where they come from are in assets/housing.
+// The decorative exterior the operator view always shows: the N001 shell, its camera visor and the wordmark on its
+// chest. Physics and the sensor cameras never see it. The files and where they come from are in assets/housing.
 interface Slice {
   offset: number;
   count: number;
@@ -14,7 +14,7 @@ interface Part {
   indices: Slice;
   uvs?: Slice;
 }
-interface Shell {
+export interface Shell {
   parts: Part[];
   data: ArrayBuffer;
   wordmark: HTMLImageElement;
@@ -39,7 +39,8 @@ const finishes: Record<string, [color: [number, number, number], roughness: numb
   Gemini336Dot: [[0.08, 0.09, 0.12], 0.35, 0.35],
 };
 
-async function fetchShell(): Promise<Shell> {
+// Downloads the shell, which every view of the page is built from.
+export async function loadHousing(): Promise<Shell> {
   const file = async (name: string) => {
     const response = await fetch('./housing/' + name);
     if (!response.ok) throw new Error(`Unable to load housing/${name} (${response.status})`);
@@ -53,14 +54,6 @@ async function fetchShell(): Promise<Shell> {
     }),
   ]);
   return { parts, data, wordmark };
-}
-let shell: Promise<Shell> | undefined;
-// Downloads the shell once for every view of the page. A failed download is tried again on the next call.
-export function loadHousing(): Promise<Shell> {
-  return (shell ??= fetchShell().catch((error) => {
-    shell = undefined;
-    throw error;
-  }));
 }
 
 // The meshes of one view, which owns their geometries, materials and texture.

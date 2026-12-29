@@ -1,8 +1,8 @@
 # N001 Housing Assets
 
-Decorative exterior shell that the Workbench orbit view can optionally display (`--housing` or the Housing toggle): the four-piece `N001_Lite` chest and head shell, the Orbbec Gemini 336 visor, and the chest wordmark.
+Decorative exterior shell that the operator Orbit view always displays, with no toggle or flag: the four-piece `N001_Lite` chest and head shell, the Orbbec Gemini 336 visor, and the chest wordmark.
 
-This shell is visual-only in the operator orbit view (`src/web/robot-housing.ts`). It is excluded from physics collision geometry and from all head/wrist sensor camera renders.
+This shell is visual-only (`src/web/robot-housing.ts`). It is excluded from physics collision geometry and from all head/wrist sensor camera renders.
 
 | File | SHA-256 |
 | --- | --- |
