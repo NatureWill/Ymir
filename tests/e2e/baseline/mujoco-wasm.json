@@ -7,14 +7,14 @@
     "device": "cpu"
   },
   "calibrated": {
-    "commit": null,
+    "commit": "be6115a8ca282d9c6ae083ca7ae3e4627111fcf0",
     "dirty": false,
-    "date": "2026-12-25"
+    "date": "2026-12-29"
   },
   "cases": {
     "drop-hold": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "8b48c6fd78c24d9b2003ab59e5c8953fb23c119b3c15a41668de52d5d389330c",
         "issued": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
         "targets": "5bafab7833d8f3094884d6660100cf562832695dfe7000e93897b20f99ce8c65",
@@ -104,7 +104,7 @@
     },
     "push-hold": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "b20a1898d197a3c003329e4dd20c68656fc1e3af7bcb91a5fdf18ce5041bc953",
         "issued": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
         "targets": "dd34e0cc68d40b4fa499417a1208ec8ff58645f52addd362269c2769ce6eba18",
@@ -194,7 +194,7 @@
     },
     "push-actions": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "94dfc1a3cda2e870f4a1cc2242a78ecc3e17ef3f6b700b4df800a93e6441209a",
         "issued": "f615725e6c32cef80b0707cf7b44036b4687d01a4b693acc774ed0b08f642ccd",
         "targets": "c416e40affa2e637f6d8c6e5bc815fcadf523e3cc9e6911e730df675358ef9c1",
@@ -288,7 +288,7 @@
     },
     "push-teacher": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "ab139eb9103840f1698f668920e0632506af0a88e45a392f59e93839120b66b0",
         "issued": "06d4e6eae61bccf8bae715debb5457cabc70382a5ceeb5adad143295705e1f3b",
         "targets": "036a36019c84535a6092e2a0f4d078e14fe04bbc9f02286fce9874c3096dfe8a",
@@ -382,7 +382,7 @@
     },
     "stack-teacher": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "126eddde2e7312c3245a62ef75d9d0eb277a9dfe6302c8ce72c2ec437bb0c3eb",
         "issued": "1b7ff9139b372df28e519bdfaa61ad04ab71fbf0fbd8aff1f7692d5245229a25",
         "targets": "55b6bf95e79dca426ed9221b6b414b89ee8d5637eb3e288a34975dbc1f0449e1",
@@ -484,7 +484,7 @@
     },
     "stack-actions": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "d1752424cf19a46d2100eb2fd3a72f3a1a1adac4c57b33f4371edfe212fc4520",
         "issued": "0cbf563d6923c0a3384e2d4bf76cef5b10f348b624b611cd101242b286ac0bc8",
         "targets": "e443f39648060e5307a80e026330d37a0a5a4b4016199ddaf7d924f51c47cbfb",
@@ -586,7 +586,7 @@
     },
     "stack-three-teacher": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "04bb79cf102ff2ad3ae427ba4a775b4b430b84a929dba53f94fa4c181e04a892",
         "issued": "aa39309aded8a487bf157b192767e5bfb0741692a75075f0c302e8c515669448",
         "targets": "f7a1aa2de64fe44731a45b45107013e6c0f2ac470b99067e32365ee2cef6d2b4",
@@ -700,7 +700,7 @@
     },
     "stack-ordered-teacher": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "098c3d1100db3253b36bac058cb774cc332c8abca87a56d323fd3cefe4054d11",
         "issued": "29172f744d56c22785ebb959a834e7ac56bd7eea3a7b2e4ee56169f0172496a2",
         "targets": "337fceb468ed1688a2a94d43582fdc19d6ecdc6082333d574852e4d429c4c5ce",
@@ -815,7 +815,7 @@
     },
     "stack-turned-3-teacher": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "2ac08b99c09cc941797886ebab6fbe1aae36df6fa151f9295add72833cfb650d",
         "issued": "6f3dd0dfdc43ab1f588311a37566ee450e7d195fe52a74e4c9ea117fa5299281",
         "targets": "36def06248a8a8018aed5ad839b83fbb79a74140126a636e5e8e039c81b8331e",
@@ -929,7 +929,7 @@
     },
     "stack-turned-8-teacher": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "42eb9c7ee64b05fdf4d8a3b1f2c3511d38b64dae519028f3bba5717d64fbea66",
         "issued": "19040ac21ad167085a1a750974205b27cb740b3247ecfda6b9446f71c39ee566",
         "targets": "443aa00df3b62af9af183eb2efbe9bf12dd6fd619437c50316ae1dea147a4b33",
@@ -1043,7 +1043,7 @@
     },
     "stack-far-teacher": {
       "digests": {
-        "workcell": "619d83a49bb16f0d4a86589dca109355d5bd1947b86bae45c844079b95cc1f40",
+        "workcell": "9668ecf3615a80e67235a83ae0c559a7a2f2efad03043b4b9f2daefdd41c916b",
         "episode": "662697634312a491d7a531b954829ab69b0fa6e5ac7ec0cf43586b43c4872d5a",
         "issued": "6a3a38035cba88c56259002d244041baf1a7f572c3bfc91fbeaae666796aa3a2",
         "targets": "a68b68f250e998e3dcddeb0e37d821e91df2fa32d39de37b6dd8d3d0d371bc79",
@@ -1141,7 +1141,7 @@
     },
     "button-settle": {
       "digests": {
-        "workcell": "64e6dbfb8cb63ca3c630c7c1af93b917a733ad6bc6539a62270ab0837714520f",
+        "workcell": "20d30c3be08e1639481a2fba6e797848037182f90e04f0fd4687c1246defed27",
         "episode": "f9e4843247306d32563bed5faf670039c82bb948fa72fdeed4e618602960ad42",
         "issued": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
         "targets": "5bafab7833d8f3094884d6660100cf562832695dfe7000e93897b20f99ce8c65",
