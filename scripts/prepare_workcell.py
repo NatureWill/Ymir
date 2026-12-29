@@ -42,7 +42,7 @@ ROBOT = ROOT / "assets/robot.json"
 NOTICES = ROOT / "assets/hardware/notices"
 # The frozen Natura-1 training geometry, a controller asset.
 NATURA1_TRAINING = ROOT / "assets/controllers/natura-1-training.json"
-NATURA1_TRAINING_SHA256 = "28e636f878122eb15fccadd2f7e3feac51ec11982047a8d8c644a6b1c0f69f04"
+NATURA1_TRAINING_SHA256 = "ad359d604908a3ec043359afca9c307e1da016700761fcdc58e189814d4407d9"
 # The free objects a task can place, one file each. Objects a task omits wait out of the scene.
 CATALOG = ROOT / "assets/objects"
 OBJECT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
