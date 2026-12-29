@@ -154,4 +154,4 @@ bun run sim e2e check --tier full --physics mujoco-wasm,mujoco-native --out arti
 
 ## License & Notices
 
-Ymir is licensed under the [Apache License, Version 2.0](LICENSE). Bundled robot and camera component provenance and upstream license notices are documented in [`assets/hardware/notices/`](assets/hardware/notices/) and [`assets/housing/UPSTREAM.md`](assets/housing/UPSTREAM.md).
+Ymir is licensed under the [Apache License, Version 2.0](LICENSE). Bundled robot and camera component provenance and upstream license notices are documented in [`assets/hardware/notices/`](assets/hardware/notices/) and [`assets/housing/UPSTREAM.md`](assets/housing/UPSTREAM.md). The CC0-1.0 work-surface wood textures are documented in [`assets/looks/UPSTREAM.md`](assets/looks/UPSTREAM.md).

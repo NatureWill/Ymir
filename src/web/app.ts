@@ -61,6 +61,7 @@ import { TeleopRemote } from './teleop-remote';
 import type { GizmoHit, OverlayDensity } from './teleop-overlay';
 import { isViewportRenderer } from './viewport';
 import { loadHousing } from './robot-housing';
+import { loadWood095, type Wood095 } from '../render/studio';
 import { WorkcellView, type CameraPreset, type ViewMode } from './view';
 
 function el<T extends HTMLElement = HTMLElement>(id: string) {
@@ -109,6 +110,8 @@ let pickerQuery = '';
 let pickerActiveKey = '';
 let pickerRows: { key: string; input: unknown }[] = [];
 let view: WorkcellView,
+  // The work surface's decoded maps, which every view of the page is built from.
+  wood: Wood095,
   spec: Workcell,
   session: Session,
   current: Frame,
@@ -257,7 +260,7 @@ worker.onmessage = ({ data: { id, reply } }: MessageEvent<Envelope>) => {
   if (!id && reply.type === 'ready') {
     view.dispose();
     spec = reply.spec;
-    view = new WorkcellView(el<HTMLCanvasElement>('canvas'), reply.geometry, spec);
+    view = new WorkcellView(el<HTMLCanvasElement>('canvas'), reply.geometry, spec, wood);
     configureRenderer();
     view.inset = viewportInsets();
     view.setHeadInset(viewportInsets());
@@ -3174,15 +3177,21 @@ async function start() {
   setSidebar(sidebar ? sidebar === 'open' : matchMedia('(min-width: 761px)').matches, false);
   setControlDock(controlDockOpen, false);
   el('app').inert = true;
-  const ready = await request({
-    type: 'init',
-    station: new URL(location.href).searchParams.get('station') ?? undefined,
-    gloveGrip: new URL(location.href).searchParams.get('gloveGrip') ?? undefined,
-  });
+  // The work surface's maps are part of what the policy's cameras see, so the workbench does not open without them.
+  // They are decoded before the first view exists: tick 0 of every view, capture and exposure already shows them.
+  const [ready, maps] = await Promise.all([
+    request({
+      type: 'init',
+      station: new URL(location.href).searchParams.get('station') ?? undefined,
+      gloveGrip: new URL(location.href).searchParams.get('gloveGrip') ?? undefined,
+    }),
+    loadWood095(),
+  ]);
+  wood = maps;
   if (ready.type !== 'ready') throw new Error('Missing workcell');
   spec = ready.spec;
   listPresets(robotOf(spec));
-  view = new WorkcellView(el<HTMLCanvasElement>('canvas'), ready.geometry, spec);
+  view = new WorkcellView(el<HTMLCanvasElement>('canvas'), ready.geometry, spec, wood);
   configureRenderer();
   view.inset = viewportInsets();
   view.setHeadInset(viewportInsets());

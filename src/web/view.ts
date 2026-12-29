@@ -14,7 +14,7 @@ import { TeleopOverlay, type GizmoHit, type OverlayDensity } from './teleop-over
 import { SceneBuilderOverlay, type SceneRingState } from './scene-overlay';
 import type { TeleopSide, TeleopState, TeleopTargetSide } from '../task/teleop';
 import { isViewportRenderer, type ViewportRenderer } from './viewport';
-import { studioSurfaces } from '../render/studio';
+import { studioSurfaces, type Wood095 } from '../render/studio';
 import { columnTopM, loadHousing, robotHousing } from './robot-housing';
 import type { ExposeOptions } from '../policy/natura-1/run';
 
@@ -117,7 +117,7 @@ export class WorkcellView {
   private sky = new T.HemisphereLight(0xffffff, 0xb0b0b0);
   private background = new T.Color();
   private fog = new T.Fog(0, 5, 14);
-  private studio = studioSurfaces();
+  private studio: ReturnType<typeof studioSurfaces>;
   private finishes: { mesh: T.Mesh; sensor: T.Material; operator: T.Material }[] = [];
   private composer: EffectComposer;
   private renderPass: RenderPass;
@@ -184,7 +184,10 @@ export class WorkcellView {
     private canvas: HTMLCanvasElement,
     geometry: Geometry,
     public spec: Workcell,
+    // The work surface's decoded maps. The view builds its textures from them here, once, so no frame waits for one.
+    wood: Wood095,
   ) {
+    this.studio = studioSurfaces(wood);
     this.tableTopM = environmentOf(spec).tableTopM;
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -348,7 +351,7 @@ export class WorkcellView {
         }
       });
     for (const material of Object.values(this.studio)) {
-      material.map?.dispose();
+      for (const map of [material.map, material.roughnessMap, material.normalMap]) map?.dispose();
       material.dispose();
     }
     this.environment.dispose();
@@ -418,6 +421,8 @@ export class WorkcellView {
       const mesh = node as T.Mesh;
       this.scene.remove(mesh);
       mesh.geometry.dispose();
+      // The work surface's material and textures are the view's, which keeps them for the next scene.
+      if (mesh.material === this.studio.table_top) continue;
       (mesh.material as T.MeshStandardMaterial).map?.dispose();
       (mesh.material as T.Material).dispose();
     }
@@ -437,6 +442,9 @@ export class WorkcellView {
       if (s.object === undefined && s.name === 'table_top') {
         this.tableMesh = mesh;
         this.tableHalfSize = [s.size[0], s.size[1], s.size[2]];
+        // The work surface wears the view's wood in every camera, so the operator and the policy see one grain.
+        (mesh.material as T.Material).dispose();
+        mesh.material = this.studio.table_top;
       }
       if (s.object === undefined && (s.name === 'table_top' || s.name === 'floor'))
         this.finishes.push({ mesh, sensor: mesh.material, operator: this.studio[s.name] });

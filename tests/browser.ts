@@ -326,6 +326,29 @@ const results = await inWorkbench(async (page) => {
   await page.waitForFunction(() => window.ymir?.state().sample.tick === 0);
   const original = await page.evaluate(() => window.ymir!.capture('head'));
   assert.equal(original.projection.renderer, 'ymir-studio@1');
+  // The work surface wears its wood at tick 0, after the scene changes above, and the same in the policy's camera
+  // and the operator's: a warm patch of the table in each, where the procedural surfaces before it were gray.
+  const patch = (png: string, at?: [number, number]) =>
+    page.evaluate(
+      async ({ png, at }) => {
+        const image = new Image();
+        image.src = png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        const [x, y] = at ?? [image.width / 2, image.height / 2];
+        const { data } = context.getImageData(Math.round(x) - 8, Math.round(y) - 8, 16, 16);
+        const mean = [0, 1, 2].map((c) => data.reduce((sum, v, i) => (i % 4 === c ? sum + v : sum), 0) / 256);
+        return mean;
+      },
+      { png, at },
+    );
+  const above = await page.evaluate(() => window.ymir!.capture('orbit', { eye: [0.95, 0, 1.25], lookAt: [0.59, 0, 0.5] }));
+  for (const [r, g, b] of [await patch(original.png, [224, 110]), await patch(above.png)])
+    assert(r > 120 && r > g && g > b && r / b > 1.25, `The work surface is not wood: ${[r, g, b].map(Math.round)}`);
   const renderer = page.locator('#viewport-renderer');
   const active = (name: string) =>
     page.waitForFunction((value) => document.querySelector('#render-choice')?.getAttribute('data-active') === value, name);

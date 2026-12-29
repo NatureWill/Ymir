@@ -48,6 +48,9 @@ export async function build(directory = dist) {
   // The operator view's decorative housing, with its notice.
   for (const name of ['n001-shell.json', 'n001-shell.bin', 'n001-chest-logo.png', 'UPSTREAM.md'])
     assets.push(['assets/housing/' + name, 'housing/' + name]);
+  // The work surface's wood, which every view draws, with its notice.
+  for (const name of ['wood095_color.jpg', 'wood095_roughness.jpg', 'wood095_normal.jpg', 'UPSTREAM.md'])
+    assets.push(['assets/looks/' + name, 'looks/' + name]);
   // Every prepared library, so that a recording replays on the one it ran on: its manifest, parts and notices.
   const libraries = await Bun.file(resolve(workcellDir, 'libraries.json')).json();
   for await (const path of new Bun.Glob('libraries/*.json').scan(workcellDir)) {
