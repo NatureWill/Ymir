@@ -15,7 +15,7 @@
       "armatureKgM2": 0.04
     },
     "controlLimits": {
-      "source": "Joint-impedance control-limit profile for ROKAE AR5-5-08: controller position limits of J1-J7 and the four half-spaces of the J6/J7 coupled polygon 41|J6| + 37|J7| <= 4273 degrees, both inset by forceMotionInsetDeg, intersected with workspaceJointLimitsDeg (J2 tightened to +-105 deg with soft avoidance starting at +-100 deg) to form the driver admission envelope.",
+      "source": "Joint-impedance control-limit profile for ROKAE AR5-5-08: controller position limits of J1-J7 and the four half-spaces of the J6/J7 coupled polygon 41|J6| + 37|J7| <= 4273 degrees, both inset by forceMotionInsetDeg to form the driver admission envelope.",
       "positionJointLimitsDeg": [
         [
           -178.0,
@@ -96,31 +96,7 @@
           "upperBoundDeg": 4273.0
         }
       ],
-      "forceMotionInsetDeg": 7.5,
-      "workspaceJointLimitsDeg": [
-        null,
-        [
-          -105.0,
-          105.0
-        ],
-        null,
-        null,
-        null,
-        null,
-        null
-      ],
-      "softAvoidanceStartDeg": [
-        null,
-        [
-          -100.0,
-          100.0
-        ],
-        null,
-        null,
-        null,
-        null,
-        null
-      ]
+      "forceMotionInsetDeg": 7.5
     },
     "home": {
       "source": "Canonical ROKAE-convention J1-J7 reset posture of each arm, recorded as each arm joint's home in the workcell manifest.",
@@ -146,12 +122,12 @@
       }
     },
     "tracker": {
-      "source": "ROKAE 30 Hz synchronous inference stream tracker profile per joint J1-J7 (segmentS = 1/30 s, responseTimeS = 0.0222 s, dampingRatio = 2.0, tightened J3-J7 jerk limits).",
+      "source": "ROKAE default 30 Hz stream tracker profile per joint J1-J7 (segmentS = 1/30 s).",
       "profile": {
         "algorithm": "stream_tracker_v3",
         "segmentS": 0.03333333333333333,
-        "responseTimeS": 0.0222,
-        "dampingRatio": 2.0,
+        "responseTimeS": 0.015,
+        "dampingRatio": 1.1,
         "velocityRadS": [
           2.0,
           2.0,
@@ -173,11 +149,11 @@
         "jerkRadS3": [
           8000.0,
           8000.0,
-          10000.0,
-          10000.0,
-          12000.0,
-          12000.0,
-          12000.0
+          16000.0,
+          16000.0,
+          24000.0,
+          24000.0,
+          24000.0
         ],
         "eefAngularVelocityRadS": 4.0
       }
