@@ -87,7 +87,10 @@ export class SceneBuilderUI {
   private composeTimer?: ReturnType<typeof setInterval>;
   private draggingCatalogName?: string;
   private drag?: DragSession;
-  private commitChain: Promise<void> = Promise.resolve();
+  private composeRun: Promise<void> = Promise.resolve();
+  // Settles once every change so far is applied, with whether the last one was.
+  private commitChain: Promise<boolean> = Promise.resolve(true);
+  private saving = false;
   private thumbObserver?: IntersectionObserver;
   private reachHinted = false;
 
@@ -195,8 +198,38 @@ export class SceneBuilderUI {
     this.syncOverlay();
     this.commitChain = this.commitChain
       .then(() => this.host.onApplyLiveScene(task))
-      .catch((err) => this.setStatus(err instanceof Error ? err.message : String(err), 'error'));
+      .then(
+        () => true,
+        (err) => {
+          this.setStatus(err instanceof Error ? err.message : String(err), 'error');
+          return false;
+        },
+      );
     return this.commitChain;
+  }
+
+  // Saves the scene as it stands, once a running compose has stopped and every change is applied. A failure keeps the
+  // Scene Builder open and says why.
+  private async save() {
+    if (this.saving || !this.objects.length) return;
+    this.saving = true;
+    this.syncSave();
+    try {
+      this.composeAbort?.abort();
+      await this.composeRun;
+      await this.commitChain;
+      await this.host.onSaveTask(this.currentTask());
+      this.close(false);
+    } catch (err) {
+      this.setStatus(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      this.saving = false;
+      this.syncSave();
+    }
+  }
+
+  private syncSave() {
+    el<HTMLButtonElement>('sb-save').disabled = this.saving || this.objects.length === 0;
   }
 
   private setStatus(text: string, tone: 'neutral' | 'ok' | 'error' = 'neutral') {
@@ -381,11 +414,12 @@ export class SceneBuilderUI {
     steps.scrollTop = steps.scrollHeight;
   }
 
-  private async runAiCompose(usePickedOnly = false) {
-    if (this.composing) {
-      this.composeAbort?.abort();
-      return;
-    }
+  private startAiCompose(usePickedOnly = false) {
+    if (this.composing) this.composeAbort?.abort();
+    else if (!this.saving) this.composeRun = this.runAiCompose(usePickedOnly);
+  }
+
+  private async runAiCompose(usePickedOnly: boolean) {
     const instruction = el<HTMLInputElement>('sb-ai-prompt').value.trim();
     const selectedAssets = [...this.pickedAssets];
     if (!instruction && !selectedAssets.length) {
@@ -450,6 +484,8 @@ export class SceneBuilderUI {
       }
     };
 
+    // Whether the agent's last scene is the one the episode runs, or nothing while the agent has set none.
+    let applied: boolean | undefined;
     try {
       const result = await runSceneAgent(
         {
@@ -485,6 +521,8 @@ export class SceneBuilderUI {
           signal: ac.signal,
           onEvent,
           onSceneUpdate: async (nextObjects, meta) => {
+            // A stopped run changes nothing more, even where its reply had already arrived.
+            ac.signal.throwIfAborted();
             this.objects = nextObjects;
             this.sceneId = meta.id;
             el<HTMLInputElement>('sb-task-id').value = meta.id;
@@ -493,10 +531,11 @@ export class SceneBuilderUI {
               this.host.setTaskPrompt(meta.prompt);
             }
             this.selectedName = nextObjects[0]?.name;
-            await this.commitLive();
+            applied = await this.commitLive();
           },
         },
       );
+      ac.signal.throwIfAborted();
 
       logElapsed.textContent = `${((performance.now() - startedAt) / 1000).toFixed(1)}s`;
       if (!result.objects.length) {
@@ -504,7 +543,6 @@ export class SceneBuilderUI {
         this.setStatus(this.host.t('sbAiEmpty'), 'error');
         return;
       }
-      logDot.dataset.state = 'ok';
       this.objects = result.objects;
       this.sceneId = result.task.id;
       el<HTMLInputElement>('sb-task-id').value = result.task.id;
@@ -515,6 +553,10 @@ export class SceneBuilderUI {
       this.selectedName = result.objects[0]?.name;
       this.pickedAssets.clear();
       this.renderPickedBar();
+      applied ??= await this.commitLive();
+      // A scene that did not apply keeps its error on show.
+      logDot.dataset.state = applied ? 'ok' : 'error';
+      if (!applied) return;
       const summary = this.host.t('sbAiPlaced').replace('{n}', String(result.objects.length));
       this.setStatus(result.notes ? `${summary} · ${result.notes}` : summary, 'ok');
     } catch (err) {
@@ -716,7 +758,7 @@ export class SceneBuilderUI {
     el('sb-placed-count').textContent = String(this.objects.length);
     el<HTMLButtonElement>('sb-clear').disabled = this.objects.length === 0;
     el<HTMLButtonElement>('sb-export').disabled = this.objects.length === 0;
-    el<HTMLButtonElement>('sb-save').disabled = this.objects.length === 0;
+    this.syncSave();
     if (!this.objects.length) {
       list.innerHTML = `<span class="sb-placed-empty">${this.host.t('sbTableEmpty')}</span>`;
       return;
@@ -905,12 +947,7 @@ export class SceneBuilderUI {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    el('sb-save').addEventListener('click', async () => {
-      if (!this.objects.length) return;
-      const task = this.currentTask();
-      await this.host.onSaveTask(task);
-      this.close(false);
-    });
+    el('sb-save').addEventListener('click', () => void this.save());
 
     el('sb-search').addEventListener('input', (e) => {
       this.search = (e.target as HTMLInputElement).value;
@@ -967,8 +1004,8 @@ export class SceneBuilderUI {
       this.renderPickedBar();
     });
     el('sb-place-picked').addEventListener('click', () => this.placePickedDeterministically());
-    el('sb-ai-compose').addEventListener('click', () => void this.runAiCompose(true));
-    el('sb-ai-go').addEventListener('click', () => void this.runAiCompose(false));
+    el('sb-ai-compose').addEventListener('click', () => this.startAiCompose(true));
+    el('sb-ai-go').addEventListener('click', () => this.startAiCompose(false));
     el('sb-log-close').addEventListener('click', () => {
       el('sb-agent-log').hidden = true;
     });
@@ -988,7 +1025,7 @@ export class SceneBuilderUI {
     el('sb-ai-prompt').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        void this.runAiCompose(false);
+        this.startAiCompose(false);
       }
     });
 

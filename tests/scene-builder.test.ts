@@ -282,6 +282,38 @@ describe('Scene Builder core & VLM composer', () => {
     expect(task.prompt).toBe('Stack the blocks');
   });
 
+  test('fits any task name and prompt to what a task file accepts', async () => {
+    const spec = await localManifest();
+    const ground = groundOf();
+    const built = (id?: string, prompt?: string) => {
+      const task = buildSandboxTask(ground, [{ name: 'blue_block', positionM: [0.55, 0, 0.5255], yawRad: 0 }], spec, { id, prompt });
+      // The schema and the prompt's byte limit both hold.
+      expect(resolveTask(task, spec).id).toBe(task.id);
+      return task;
+    };
+    for (const [typed, id] of [
+      ['a'.repeat(80), 'a'.repeat(64)],
+      ['__leading', 'leading'],
+      ['-_-mixed_name-', 'mixed_name'],
+      ['_' + 'b'.repeat(64), 'b'.repeat(64)],
+      // The cut at 64 characters leaves no trailing dash.
+      ['c'.repeat(63) + ' tail', 'c'.repeat(63)],
+      ['  my scene / #2!  ', 'my-scene-2'],
+      ['叠方块', 'custom-scene'],
+      ['___', 'custom-scene'],
+      ['', 'custom-scene'],
+      [undefined, 'custom-scene'],
+    ] as const)
+      expect(built(typed).id).toBe(id);
+
+    expect(built('p', 'x'.repeat(4096)).prompt).toBe('x'.repeat(4096));
+    expect(built('p', 'x'.repeat(5000)).prompt).toBe('x'.repeat(4096));
+    // The limit counts UTF-8 bytes, and the cut splits no character.
+    expect(built('p', '叠'.repeat(2000)).prompt).toBe('叠'.repeat(1365));
+    expect(built('p', 'x' + '🟥'.repeat(2000)).prompt).toBe('x' + '🟥'.repeat(1023));
+    expect(built('p', '   ').prompt).toBeUndefined();
+  });
+
   test('detects containers under cursor and places items inside shallow & deep containers', async () => {
     const baseSpec = await localManifest();
     const found = sceneLoader(root)('workstation')!;
