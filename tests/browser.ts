@@ -79,17 +79,21 @@ const results = await inWorkbench(async (page) => {
   assert.equal(await page.locator('#inspector').isVisible(), false);
   await page.locator('#language').click();
   assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
-  assert.equal(await page.locator('#tasks .task').count(), 5);
-  const policy =() => page.locator('#policy [aria-pressed="true"]').getAttribute('data-value');
+  assert.equal(await page.locator('#tasks .task').count(), 3);
+  // Evaluation runs the station's model policy, and the workbench offers no teacher. The policy row names the model
+  // policy while it runs the evaluation, and Script debug puts its exit there instead.
+  const modelPolicy = async () =>
+    (await page.locator('#policy').isVisible()) && (await page.locator('#natura-1-settings').isVisible());
   assert.deepEqual(
     await page
       .locator('#policy button')
       .evaluateAll((choices) => choices.map((c) => (c as HTMLElement).dataset.value)),
-    ['teacher', 'natura-1']
+    ['natura-1']
   );
-  assert.equal(await policy(), 'teacher');
+  assert.equal(await page.locator('#policy [data-value="teacher"]').count(), 0);
+  assert(await modelPolicy());
   const editor = page.getByRole('textbox', { name: '任务指令（Prompt）' });
-  const originalPrompt = (await Bun.file(join(root, 'examples/push.json')).json()).prompt;
+  const originalPrompt = (await Bun.file(join(root, 'examples/stack.json')).json()).prompt;
   assert.equal(await editor.inputValue(), originalPrompt);
   const tasks = page.locator('#tasks');
   const visibleTasks = () =>
@@ -102,9 +106,30 @@ const results = await inWorkbench(async (page) => {
         })
         .map((button) => button.dataset.task);
     });
-  assert.deepEqual(await visibleTasks(), [
-    'push-block', 'drop-block', 'stack-blocks', 'stack-three-blocks', 'stack-blocks-in-order',
-  ]);
+  // The workbench lists the stacking examples. The drop and the push stay examples of the CLI: neither the list nor
+  // the task picker has them, and the picker names no teacher.
+  const builtIn = ['stack-blocks', 'stack-three-blocks', 'stack-blocks-in-order'];
+  assert.deepEqual(await visibleTasks(), builtIn);
+  for (const absent of ['drop-block', 'push-block'])
+    assert.equal(await page.locator(`#tasks [data-task="${absent}"]`).count(), 0);
+  await page.locator('#task-browse').click();
+  await page.locator('#task-picker').waitFor();
+  const picked = () =>
+    page.locator('#task-picker-list [data-task]').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.task));
+  assert.deepEqual(await picked(), builtIn);
+  for (const absent of ['drop-block', 'push-block']) {
+    assert.equal(await page.locator(`#task-picker [data-task="${absent}"]`).count(), 0);
+    await page.locator('#task-search').fill(absent);
+    await page.locator('#task-picker-empty').waitFor();
+    assert.deepEqual(await picked(), []);
+  }
+  await page.locator('#task-search').fill('');
+  await page.locator('#task-picker-list [data-task]').first().waitFor();
+  assert.equal(await page.locator('#task-filters [data-filter="teacher"]').count(), 0);
+  assert.equal(await page.locator('#task-picker .tpk-badge.teacher').count(), 0);
+  assert(!(await page.locator('#task-picker').innerText()).includes('Teacher'));
+  await page.keyboard.press('Escape');
+  await page.locator('#task-picker').waitFor({ state: 'hidden' });
   const fileButton = page.locator('#open-task'),
     fileY = (await fileButton.boundingBox())!.y;
   await tasks.hover();
@@ -130,8 +155,8 @@ const results = await inWorkbench(async (page) => {
   }));
   assert(long.box > shortHeight && Math.abs(long.box - (6 * long.line + 10)) < 1 && long.content > long.box);
   await editor.fill(originalPrompt);
-  // The workbench opens the push task with the time limit its file suggests.
-  assert.equal(await page.locator('#time-limit').inputValue(), '1.5');
+  // The workbench opens the stack task with the time limit its file suggests.
+  assert.equal(await page.locator('#time-limit').inputValue(), '30');
   await page.locator('#replay-mode').click();
   await page.locator('#choose-record').waitFor();
   assert(await page.locator('#eval-tools').isHidden());
@@ -145,6 +170,30 @@ const results = await inWorkbench(async (page) => {
   await page.keyboard.press('Escape');
   const stop = page.locator('#stop-on-success');
   assert(await stop.isChecked());
+  // The model policy runs through its gateway, and this page has none: the hint says so and the run waits.
+  assert((await page.locator('#setup-hint').innerText()).includes('sim configure'));
+  assert(await page.locator('#play').isDisabled());
+  assert(await page.locator('#step').isDisabled());
+  // A dropped file opens an authored task, and a dropped joint actions file plays on the task that is open, in
+  // Script debug: the push, which the workbench does not list, opens so with the time limit its file suggests.
+  const dropFile = (input: unknown, name: string) =>
+    page.evaluate(
+      ({ input, name }) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([JSON.stringify(input)], name, { type: 'application/json' }));
+        window.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true }));
+      },
+      { input, name }
+    );
+  await dropFile(await Bun.file(join(root, 'examples/push.json')).json(), 'task.json');
+  await page.waitForFunction(() => window.ymir!.state().result.task === 'push-block');
+  assert.equal(await page.locator('#time-limit').inputValue(), '1.5');
+  assert(await modelPolicy());
+  await dropFile(await Bun.file(join(root, 'examples/push.actions.json')).json(), 'actions.json');
+  await page.locator('#script-mode').waitFor();
+  assert(await page.locator('#policy').isHidden());
+  assert(await page.locator('#natura-1-settings').isHidden());
+  await page.locator('#setup-hint').waitFor({ state: 'hidden' });
   await page.locator('#step').click();
   await page.waitForFunction(() => window.ymir!.state().sample.tick === 1);
   assert(await stop.isDisabled());
@@ -169,9 +218,13 @@ const results = await inWorkbench(async (page) => {
   await page.waitForFunction(() => window.ymir!.state().sample.tick === 0);
   assert.equal(await page.evaluate(() => localStorage.getItem('ymir.stopOnSuccess')), 'false');
   await page.context().setOffline(true);
+  // Leaving Script debug returns to the model policy.
+  await page.locator('#script-mode').click();
+  await page.locator('#policy').waitFor();
+  assert(await modelPolicy());
   const cases = [];
   // Without a policy the block of the drop task falls with the robot holding still, and the push task plays its
-  // joint actions file.
+  // joint actions file. The workbench offers no teacher: automation asks for the one a task registers.
   for (const [name, policy] of [
     ['drop', 'hold'],
     ['push', 'actions'],
@@ -194,29 +247,28 @@ const results = await inWorkbench(async (page) => {
     assert.equal(run.episodes[0].success, true);
     assert.equal(reference.policy.id, policy);
     // Exercise the actual file-drop entry point for an authored task.
-    await page.evaluate((input) => {
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([JSON.stringify(input)], 'task.json', { type: 'application/json' }));
-      window.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true }));
-    }, task);
+    await dropFile(task, 'task.json');
     await page.waitForFunction(
       (id) => window.ymir?.state().result.task === id && window.ymir.state().sample.tick === 0,
       task.id
     );
+    assert.equal(await page.locator('#tasks [aria-current="true"]').getAttribute('data-task'), 'file:' + task.id);
     // A dropped joint actions file plays on the open task.
-    if (policy === 'actions')
-      await page.evaluate((input) => {
-        const transfer = new DataTransfer();
-        transfer.items.add(new File([JSON.stringify(input)], 'actions.json', { type: 'application/json' }));
-        window.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true }));
-      }, await Bun.file(actionsFile).json());
+    if (policy === 'actions') await dropFile(await Bun.file(actionsFile).json(), 'actions.json');
+    if (policy === 'teacher')
+      await page.evaluate(async (input) => void (await window.ymir!.load(input, undefined, 'teacher')), task);
     await page.locator('#inspect').click();
-    await page.locator('#script-debug').setChecked(policy !== 'teacher');
+    if (policy !== 'teacher') await page.locator('#script-debug').check();
     await page.waitForFunction((p) => {
       const frame = window.ymir!.state();
       return frame.sample.tick === 0 && Boolean(frame.phase) === (p === 'teacher');
     }, policy);
-    assert.equal(await page.locator('#apply').isDisabled(), policy === 'teacher');
+    // Script debug takes joint targets, and a teacher's run takes none.
+    if (policy === 'teacher') assert(await page.locator('#apply').isDisabled());
+    else await page.locator('#apply:enabled').waitFor();
+    // A run automation hands a teacher shows no policy to choose, and no teacher among them.
+    assert(await page.locator('#policy').isHidden());
+    assert.equal(await page.locator('#policy [data-value="teacher"]').count(), 0);
     await page.keyboard.press('Escape');
     await page.locator('#step').click();
     await page.waitForFunction(() => window.ymir?.state().sample.tick === 1);
@@ -320,10 +372,13 @@ const results = await inWorkbench(async (page) => {
   assert.equal(await page.evaluate(() => window.ymir!.state().sample.tick), 900);
   await page.locator('#eval-mode').click();
   await page.locator('#eval-tools').waitFor();
-  assert.equal(await policy(), 'teacher');
   assert(await page.evaluate(() => window.ymir!.state().done));
-  await page.locator('#tasks [data-task="push-block"]').click();
-  await page.waitForFunction(() => window.ymir?.state().sample.tick === 0);
+  // The run the evaluator opens after a teacher's takes the model policy.
+  await page.locator('#tasks [data-task="stack-blocks"]').click();
+  await page.waitForFunction(
+    () => window.ymir!.state().result.task === 'stack-blocks' && window.ymir!.state().sample.tick === 0
+  );
+  assert(await modelPolicy());
   const original = await page.evaluate(() => window.ymir!.capture('head'));
   assert.equal(original.projection.renderer, 'ymir-studio@1');
   // The work surface wears its wood at tick 0, after the scene changes above, and the same in the policy's camera
@@ -432,8 +487,24 @@ const results = await inWorkbench(async (page) => {
   await page.screenshot({ path: join(out, 'head-view.png') });
   await page.locator('#orbit').click();
   await page.locator('#fit').click();
-  // The command ghost is an operator overlay. It changes the orbit view and leaves the sensor frame alone.
-  await page.evaluate(() => window.ymir!.step(240));
+  // Script debug plays the joint targets the evaluator applies.
+  await page.locator('#inspect').click();
+  await page.locator('#script-debug').check();
+  const scriptPrompt = 'Stack the blocks, then retract the hand.';
+  await editor.fill(scriptPrompt);
+  await page.locator('#joint').selectOption('left_joint6');
+  await page.locator('#target').fill('-0.1');
+  await page.locator('#apply').click();
+  assert.equal(await editor.inputValue(), scriptPrompt);
+  await page.locator('#step').click();
+  await page.waitForFunction(() => window.ymir?.state().sample.tick === 1);
+  // The arm tracker starts its segment at the admitted target's tick and moves on the next one.
+  await page.locator('#step').click();
+  await page.waitForFunction(() => window.ymir?.state().sample.tick === 2);
+  assert((await page.evaluate(() => window.ymir!.state().sample.targets[5])) < 0);
+  await page.keyboard.press('Escape');
+  // The command ghost is an operator overlay: it shows the applied target ahead of the arm. It changes the orbit view
+  // and leaves the sensor frame alone.
   const views = () =>
     page.evaluate(() => [window.ymir!.capture('head').png, window.ymir!.capture('orbit').png]);
   assert.equal(await page.locator('#ghost').getAttribute('aria-pressed'), 'true');
@@ -447,34 +518,17 @@ const results = await inWorkbench(async (page) => {
   assert(await page.locator('#activity-canvas').isVisible());
   await page.locator('#reset').click();
   await page.waitForFunction(() => window.ymir?.state().sample.tick === 0);
-  await page.locator('#inspect').click();
-  await page.locator('#script-debug').check();
-  const scriptPrompt = 'Push the block, then retract the hand.';
-  await editor.fill(scriptPrompt);
-  await page.locator('#joint').selectOption('left_joint6');
-  await page.locator('#target').fill('-0.1');
-  await page.locator('#apply').click();
-  assert.equal(await editor.inputValue(), scriptPrompt);
-  await page.locator('#step').click();
-  await page.waitForFunction(() => window.ymir?.state().sample.tick === 1);
-  // The arm tracker starts its segment at the admitted target's tick and moves on the next one.
-  await page.locator('#step').click();
-  await page.waitForFunction(() => window.ymir?.state().sample.tick === 2);
-  assert((await page.evaluate(() => window.ymir!.state().sample.targets[5])) < 0);
-  await page.keyboard.press('Escape');
-  await page.locator('#reset').click();
-  await page.waitForFunction(() => window.ymir?.state().sample.tick === 0);
   await page.locator('#script-mode').click();
   await page.locator('#policy').waitFor();
   await page.locator('#time-limit').fill('0.5');
   await page.locator('#time-limit').press('Tab');
   await page.waitForFunction(() => (document.querySelector('#progress') as HTMLProgressElement).max === 300);
   // A limit the evaluator sets lasts until another task opens, which runs for the time its own file suggests.
-  await page.locator('#tasks [data-task="drop-block"]').click();
+  await page.locator('#tasks [data-task="file:drop-block"]').click();
   await page.waitForFunction(() => window.ymir!.state().result.task === 'drop-block');
   assert.equal(await page.locator('#time-limit').inputValue(), '1');
-  // The drop task without its prompt, opened from a file: it keeps the example's id, and with it the teacher.
-  const { prompt, ...withoutPrompt } = await Bun.file(join(root, 'examples/drop.json')).json();
+  // The stack task without its prompt, opened from a file: it keeps the example's id and joins the list beside it.
+  const { prompt, ...withoutPrompt } = await Bun.file(join(root, 'examples/stack.json')).json();
   await page
     .locator('#task-file')
     .setInputFiles({
@@ -484,9 +538,10 @@ const results = await inWorkbench(async (page) => {
     });
   const chosen = (key: string) =>
     page.waitForFunction((key) => document.querySelector('#tasks [aria-current="true"]')?.getAttribute('data-task') === key, key);
-  await chosen('file:drop-block');
-  assert((await visibleTasks()).includes('file:drop-block'));
-  await page.locator('#policy [data-value="natura-1"]').click();
+  await chosen('file:stack-blocks');
+  assert((await visibleTasks()).includes('file:stack-blocks'));
+  // The model policy runs on a prompt, so the task waits for one.
+  assert(await modelPolicy());
   await page.locator('#setup-hint').waitFor();
   assert((await page.locator('#setup-hint').innerText()).includes('任务指令'));
   assert(await page.locator('#play').isDisabled());
@@ -498,22 +553,30 @@ const results = await inWorkbench(async (page) => {
   const instruction = 'Wait for the block to land.\nKeep both hands clear.';
   await editor.fill(instruction);
   assert.equal(await editor.getAttribute('aria-invalid'), 'false');
-  await page.locator('#tasks [data-task="drop-block"]').click();
-  await chosen('drop-block');
-  assert.equal(await editor.inputValue(), prompt);
-  await page.locator('#tasks [data-task="file:drop-block"]').click();
-  await chosen('file:drop-block');
+  await page.locator('#tasks [data-task="stack-blocks"]').click();
+  await chosen('stack-blocks');
+  // Each task keeps the prompt the evaluator wrote for it in this tab: the built-in one has the Script debug draft.
+  assert.notEqual(scriptPrompt, prompt);
+  assert.equal(await editor.inputValue(), scriptPrompt);
+  await page.locator('#tasks [data-task="file:stack-blocks"]').click();
+  await chosen('file:stack-blocks');
   assert.equal(await editor.inputValue(), instruction);
-  assert.equal(await page.locator('#time-limit').inputValue(), '1');
+  assert.equal(await page.locator('#time-limit').inputValue(), '30');
   await page.locator('#time-limit').fill('0.5');
   await page.locator('#time-limit').press('Tab');
   await page.waitForFunction(() => (document.querySelector('#progress') as HTMLProgressElement).max === 300);
-  assert.equal(await page.locator('#tasks [aria-current="true"] .task-title').innerText(), 'drop-block');
-  // An opened task joins this browser's list and survives a reload.
+  assert.equal(await page.locator('#tasks [aria-current="true"] .task-title').innerText(), 'stack-blocks');
+  // An opened task joins this browser's list and survives a reload: the two dropped above, and this one.
   assert.equal(await page.locator('#tasks .task').count(), 6);
   const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('ymir-tasks'))) ?? '[]');
-  assert.deepEqual(stored.map((task: { id: string; prompt?: string }) => [task.id, task.prompt]), [['drop-block', undefined]]);
-  await page.locator('#policy [data-value="teacher"]').click();
+  assert.deepEqual(
+    stored.map((task: { id: string; prompt?: string }) => [task.id, typeof task.prompt]),
+    [['drop-block', 'string'], ['push-block', 'string'], ['stack-blocks', 'undefined']]
+  );
+  // Script debug needs neither the gateway nor a teacher: the robot holds still for the limit the evaluator set.
+  await page.locator('#inspect').click();
+  await page.locator('#script-debug').check();
+  await page.keyboard.press('Escape');
   await page.locator('#setup-hint').waitFor({ state: 'hidden' });
   await page.locator('#step').click();
   await page.waitForFunction(() => window.ymir!.state().sample.tick === 1);
@@ -542,17 +605,23 @@ const results = await inWorkbench(async (page) => {
   await page.locator('#play').click();
   await page.waitForFunction(() => window.ymir!.state().done && window.ymir!.state().sample.tick === 120);
   assert(await page.locator('#result').isVisible());
-  // Removing the loaded task returns to the first built-in task.
-  await page.locator('#tasks [data-remove="file:drop-block"]').click();
+  // Removing the loaded task returns to the first built-in task, and removing another leaves the loaded one open.
+  await page.locator('#tasks [data-remove="file:stack-blocks"]').click();
+  await chosen('stack-blocks');
   await page.waitForFunction(
-    () => window.ymir!.state().result.task === 'push-block' && window.ymir!.state().sample.tick === 0
+    () => window.ymir!.state().result.task === 'stack-blocks' && window.ymir!.state().sample.tick === 0
   );
-  assert.equal(await page.locator('#tasks .task').count(), 5);
+  for (const key of ['file:drop-block', 'file:push-block']) {
+    await page.locator(`#tasks [data-remove="${key}"]`).click();
+    await page.locator(`#tasks [data-task="${key}"]`).waitFor({ state: 'detached' });
+  }
+  await chosen('stack-blocks');
+  assert.deepEqual(await visibleTasks(), builtIn);
   assert.equal(await page.evaluate(() => localStorage.getItem('ymir-tasks')), '[]');
   assert(await page.locator('#result').isHidden());
   await page.locator('#sidebar-close').click();
   assert(await page.locator('#sidebar').isHidden());
-  assert.equal(await page.locator('#summary').innerText(), '推移方块');
+  assert.equal(await page.locator('#summary').innerText(), '叠放方块');
   await page.locator('#sidebar-open').click();
   assert(await page.locator('#tasks').isVisible());
   await page.locator('#control-close').click();
@@ -563,7 +632,8 @@ const results = await inWorkbench(async (page) => {
   assert.equal(network.length, 0);
   // Switching to tasks that introduce new catalog objects fetches only those objects' `.bin` files on demand.
   await page.context().setOffline(false);
-  // The manipulating teacher issues the same targets in the browser as in the CLI and reports its phases.
+  // The manipulating teacher automation asks for issues the same targets in the browser as in the CLI and reports its
+  // phases.
   for (const [file, id, seconds, reason, tick, phase, label] of [
     ['stack.json', 'stack-blocks', 5, 'stacked_at_rest', 1200, 'carry', '把物体移向目标'],
   ] as const) {
@@ -572,10 +642,11 @@ const results = await inWorkbench(async (page) => {
     await cli(['run', join(root, 'examples', file), '--policy', 'teacher', '--time-limit', limit, '--record', path]);
     const reference = await readRecording(await Bun.file(path).json(), spec, readTrace);
     assert.equal(reference.result.reason, reason);
-    await page.locator(`#tasks [data-task="${id}"]`).click();
-    await page.waitForFunction((task) => window.ymir!.state().result.task === task, id);
-    assert.equal(await policy(), 'teacher');
-    await page.locator('#time-limit').fill(limit);
+    await page.evaluate(
+      async ({ input, ticks }) => void (await window.ymir!.load(input, 42, 'teacher', ticks)),
+      { input: await Bun.file(join(root, 'examples', file)).json(), ticks: seconds * spec.physicsHz }
+    );
+    assert.equal(await page.evaluate(() => window.ymir!.state().result.task), id);
     await page.locator('#step').click();
     await page.waitForFunction(() => window.ymir!.state().sample.tick === 1);
     await page.evaluate((ticks) => window.ymir!.step(ticks), tick - 1);
@@ -595,12 +666,21 @@ const results = await inWorkbench(async (page) => {
       cliVsBrowser: cross,
     });
   }
-  // The built-in three-block task places the red and green blocks as well.
-  await page.locator('#tasks [data-task="stack-three-blocks"]').click();
-  await page.waitForFunction(() => window.ymir!.state().result.task === 'stack-three-blocks');
-  assert.equal(await policy(), 'teacher');
-  assert.equal(await page.locator('#summary').innerText(), '叠三个方块');
-  assert.equal(await page.evaluate(() => window.ymir!.state().sample.objectPoses.length), 3);
+  // The built-in three-block tasks place the green block as well, and open with the model policy.
+  for (const [id, title] of [
+    ['stack-three-blocks', '叠三个方块'],
+    ['stack-blocks-in-order', '按顺序叠方块'],
+  ] as const) {
+    await page.locator(`#tasks [data-task="${id}"]`).click();
+    await page.waitForFunction(
+      (task) => window.ymir!.state().result.task === task && window.ymir!.state().sample.tick === 0,
+      id
+    );
+    await chosen(id);
+    assert(await modelPolicy());
+    assert.equal(await page.locator('#summary').innerText(), title);
+    assert.equal(await page.evaluate(() => window.ymir!.state().sample.objectPoses.length), 3);
+  }
   // Once loaded, the remaining tasks and UI interactions run completely offline again.
   await page.context().setOffline(true);
   // A scene file opens without a task. The robot holds still and the run ends with no verdict, which is not a failure.
@@ -612,6 +692,10 @@ const results = await inWorkbench(async (page) => {
     ),
   });
   await page.waitForFunction(() => window.ymir!.state().result.task === 'one-block');
+  // Nothing judges the scene, so it opens without the model policy.
+  await page.locator('#script-mode').waitFor();
+  assert(await page.locator('#policy').isHidden());
+  assert(await page.locator('#natura-1-settings').isHidden());
   await page.evaluate(() => window.ymir!.step((document.querySelector('#progress') as HTMLProgressElement).max));
   await page.waitForFunction(() => window.ymir!.state().done);
   assert.equal(await page.evaluate(() => window.ymir!.state().result.success), undefined);
@@ -631,14 +715,14 @@ const results = await inWorkbench(async (page) => {
   assert(storedVlm && JSON.parse(storedVlm).roles?.agent === 'qwen4-test');
   assert(!('apiKey' in JSON.parse(storedVlm!)) && !('baseUrl' in JSON.parse(storedVlm!)));
   assert.deepEqual(errors, []);
-  // Only same-origin requests occurred, and the only workcell fetches were the two newly introduced objects.
+  // Only same-origin requests occurred, and the only workcell fetch was the one newly introduced object.
   assert(network.every((u) => u.startsWith(origin)));
   assert.deepEqual(
     network
       .map((u) => new URL(u).pathname)
       .filter((p) => p.startsWith('/workcell/'))
       .map((p) => p.replace(/^\/workcell\/[a-f0-9]{64}\//, '')),
-    ['objects/red_block.bin', 'objects/green_block.bin']
+    ['objects/green_block.bin']
   );
   // A recording selects its own installed geometry, independently of the Evaluate workspace. Each scene draws
   // only its task's objects, so the Evaluate workspace holds the recorded task.
@@ -678,14 +762,16 @@ Object.assign(Bun.env, { YMIR_WORKBENCH: join(root, 'tests/fixtures/workbench.ts
 const extended = await inWorkbench(async (page) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  assert.equal(await page.locator('#tasks .task').count(), 6);
+  assert.equal(await page.locator('#tasks .task').count(), 4);
   const added = page.locator('#tasks .task[data-task="release-button"]');
   assert.equal(await added.innerText(), 'Leave the button alone\nButton within 1 mm');
   assert.equal(await added.getAttribute('title'), 'Leave the button alone\nLeave the sprung button with its button pressed in by at most 1 mm.');
   await added.click();
   await page.waitForFunction(() => window.ymir?.state().result.task === 'release-button');
-  // The added task has no teacher, and the station's model policy is the choice that remains.
+  // The added task opens with the station's model policy, as the built-in tasks do.
   assert.equal(await page.locator('#policy [aria-pressed="true"]').getAttribute('data-value'), 'natura-1');
+  assert.equal(await page.locator('#policy [data-value="teacher"]').count(), 0);
+  assert(await page.locator('#natura-1-settings').isVisible());
   await page.locator('#language').click();
   assert.equal(await added.innerText(), '不要碰按钮\n按钮压入不超过 1 毫米');
   // The robot holds still through the task's own time limit, and the button stays up on its spring.

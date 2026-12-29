@@ -12,15 +12,16 @@ import stackOrdered from './stack-ordered.json';
 
 // The built-in examples in the order the CLI lists them, each with its teacher. The workbench lists those with a
 // title that run on the loaded station's workcell, under the title's locale key, and chooses each by its task id. The
-// imports stay static for the web bundle.
+// drop and the push have no title: they stay examples of the CLI and fixtures of the tests. The imports stay static
+// for the web bundle.
 export const examples: {
   path: string;
   task: { id: string; robot: string };
   title?: Key;
   teacher: (context: TeacherContext) => ActionSource;
 }[] = [
-  { path: 'examples/drop.json', task: drop, title: 'drop', teacher: settleTeacher },
-  { path: 'examples/push.json', task: push, title: 'push', teacher: pushTeacher },
+  { path: 'examples/drop.json', task: drop, teacher: settleTeacher },
+  { path: 'examples/push.json', task: push, teacher: pushTeacher },
   { path: 'examples/natura-1-push.json', task: natura1Push, teacher: pushTeacher },
   { path: 'examples/stack.json', task: stack, title: 'stack', teacher: stackTeacher },
   { path: 'examples/stack-three.json', task: stackThree, title: 'stackThree', teacher: stackTeacher },

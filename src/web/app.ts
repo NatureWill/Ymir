@@ -76,8 +76,8 @@ let lang: 'en' | 'zh' =
 const words = wording(() => locales[lang], () => spec),
   { t, objectName } = words;
 // The built-in tasks of the loaded station's workcell by id, with the one the workbench opens with first: the
-// block push where the workcell has it.
-let opening = 'push-block';
+// two-block stack where the workcell has it.
+let opening = 'stack-blocks';
 const presets: Record<string, unknown> = {},
   presetNames: Record<string, Key> = {};
 function listPresets(robot: string) {
@@ -96,7 +96,7 @@ const recentTasksStorage = 'ymir-recent-tasks';
 const compactTaskThreshold = 6;
 let imported: { key: string; input: unknown }[] = [];
 const tasksForOtherWorkcells: unknown[] = [];
-type TaskFilter = 'all' | 'recent' | 'teacher' | 'imported';
+type TaskFilter = 'all' | 'recent' | 'imported';
 let recentTasks: string[] = (() => {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(recentTasksStorage) ?? '[]');
@@ -192,11 +192,14 @@ let teleopDrag:
     }
   | undefined;
 let teleopHoverGizmo: GizmoHit | undefined;
-// How a run is controlled: by a policy, or without one, playing the joint targets Script debug edits.
-type Mode = 'teacher' | 'natura-1' | 'teleop' | 'actions';
+// How the workbench opens a run: with the station's model policy, by teleoperation, or without a policy, playing the
+// joint targets Script debug edits. It offers no teacher. A teacher drives only the run automation asks one for and
+// the replay of a recording, and the run the operator opens next takes the model policy.
+type Mode = 'natura-1' | 'teleop' | 'actions';
 const modeOf = ({ policy }: Session): Mode =>
-  policy.id === 'teacher' || policy.id === 'natura-1' || policy.id === 'teleop' ? policy.id : 'actions';
-let evaluationPolicy: 'teacher' | 'natura-1' = 'teacher';
+  policy.id === 'teleop' ? 'teleop' : policy.id === 'hold' || policy.id === 'actions' ? 'actions' : 'natura-1';
+// The policy Evaluation runs.
+const evaluationPolicy = 'natura-1';
 // The command ghost stays on until the evaluator turns it off in this browser.
 let ghost = localStorage.getItem('ymir-ghost') !== 'off';
 // The decorative housing of the orbit view is no part of the robot. It stays off until turned on in this browser.
@@ -375,7 +378,7 @@ async function restoreTasks() {
       continue;
     }
     try {
-      await request({ type: 'validateLoad', input, policy: 'teacher' });
+      await request({ type: 'validateLoad', input });
       const key = taskKey(input);
       if (key.startsWith('file:')) imported = [...imported.filter((e) => e.key !== key), { key, input }];
     } catch {
@@ -400,9 +403,6 @@ function allTasks() {
   const rows = [...Object.keys(presets).map((key) => ({ key, input: presets[key] })), ...imported];
   if (presetId === 'custom' && evaluation) rows.push({ key: 'custom', input: evaluation.task });
   return rows;
-}
-function taskHasTeacher(input: unknown) {
-  return isObject(input) && isObject(input.success) && teaches(String(input.id));
 }
 function taskSearchText(key: string, input: unknown) {
   const names =
@@ -437,14 +437,10 @@ function renderTaskPicker(scrollCurrent = false) {
   const all = allTasks();
   const byKey = new Map(all.map((r) => [r.key, r]));
   const recentRows = recentTasks.map((k) => byKey.get(k)).filter((r): r is { key: string; input: unknown } => !!r);
-  const teacherRows = all.filter((r) => taskHasTeacher(r.input));
   const importedRows = all.filter((r) => r.key.startsWith('file:'));
   const filters: { id: TaskFilter; label: string; count: number }[] = [
     { id: 'all', label: t('filterAll'), count: all.length },
     ...(recentRows.length ? [{ id: 'recent' as const, label: t('filterRecent'), count: recentRows.length }] : []),
-    ...(teacherRows.length && teacherRows.length < all.length
-      ? [{ id: 'teacher' as const, label: t('filterTeacher'), count: teacherRows.length }]
-      : []),
     ...(importedRows.length ? [{ id: 'imported' as const, label: t('filterImported'), count: importedRows.length }] : []),
   ];
   if (!filters.some((f) => f.id === pickerFilter)) pickerFilter = 'all';
@@ -459,14 +455,7 @@ function renderTaskPicker(scrollCurrent = false) {
       return btn;
     }),
   );
-  const base =
-    pickerFilter === 'recent'
-      ? recentRows
-      : pickerFilter === 'teacher'
-        ? teacherRows
-        : pickerFilter === 'imported'
-          ? importedRows
-          : all;
+  const base = pickerFilter === 'recent' ? recentRows : pickerFilter === 'imported' ? importedRows : all;
   const tokens = pickerQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   pickerRows = tokens.length
     ? base.filter(({ key, input }) => {
@@ -521,11 +510,6 @@ function renderTaskPicker(scrollCurrent = false) {
         const b = document.createElement('span');
         b.className = 'tpk-badge imported';
         b.textContent = t('importedBadge');
-        badges.append(b);
-      } else if (taskHasTeacher(input)) {
-        const b = document.createElement('span');
-        b.className = 'tpk-badge teacher';
-        b.textContent = t('teacher');
         badges.append(b);
       }
       if (key === presetId) {
@@ -831,9 +815,8 @@ function populate() {
   );
   const debug = !replay && !teleop && !agent && modeOf(session) === 'actions';
   el('policy-label').textContent = t(debug ? 'scriptDebug' : 'policy');
-  for (const choice of el('policy').querySelectorAll('button'))
-    choice.setAttribute('aria-pressed', String(choice.dataset.value === evaluationPolicy));
-  el('policy').hidden = debug;
+  // The policy row names the model policy while it runs the evaluation. Script debug puts its exit there instead.
+  el('policy').hidden = policy.id !== evaluationPolicy;
   el('script-mode').hidden = el('script-editor').hidden = !debug;
   el<HTMLInputElement>('script-debug').checked = debug;
   el('debug-row').hidden = replay || teleop || agent;
@@ -1197,10 +1180,6 @@ function showFrame(frame: Frame) {
   stopField().disabled = locked || !session.goal;
   for (const id of ['tasks', 'policy', 'seed'])
     for (const button of el(id).querySelectorAll('button')) button.disabled = locked;
-  const teacher = el('policy').querySelector<HTMLButtonElement>('[data-value="teacher"]')!,
-    untaught = !session.goal || !teaches(session.task.id);
-  teacher.disabled ||= untaught;
-  teacher.title = untaught ? t('noTeacher') : '';
   el<HTMLInputElement>('script-debug').disabled = el<HTMLButtonElement>('script-mode').disabled = locked;
   el<HTMLButtonElement>('open-task').disabled = locked;
   el<HTMLButtonElement>('task-card').disabled = locked;
@@ -1389,7 +1368,6 @@ function localize() {
   natura1Orchestrator?.localize();
   const kbd = document.querySelector<HTMLElement>('.task-kbd');
   if (kbd) kbd.textContent = /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl K';
-  el('policy').title = t('switchPolicy');
   syncControlOpenChip();
   populate();
   setMode(mode);
@@ -1402,7 +1380,7 @@ async function load(
   input: unknown,
   seed?: number,
   source?: string,
-  policy: Mode = 'teacher',
+  policy: Mode | 'teacher' = evaluationPolicy,
   horizonTicks?: number,
   fileName?: string,
   // The joint targets a run without a policy plays.
@@ -1414,16 +1392,13 @@ async function load(
 ) {
   const replay = isRecording(input);
   if (replay && evaluationLocked()) throw new Error(t('resetToChange'));
-  // A task without a teacher opens with the model policy where the station has one. Without either, and for a scene
-  // without a goal, the robot holds still or plays actions.
-  if (policy === 'teacher' && isObject(input) && !replay)
-    policy = !isObject(input.success)
-      ? 'actions'
-      : teaches(String(input.id))
-        ? policy
-        : spec.station.controller === undefined
-          ? 'actions'
-          : 'natura-1';
+  // A task opens with the model policy where the station has one, and so does a task automation asks a teacher for
+  // that has none. Without a model policy, and for a scene without a goal, the robot holds still or plays actions.
+  if (isObject(input) && !replay) {
+    const judged = isObject(input.success);
+    if (policy === 'natura-1' || (policy === 'teacher' && !(judged && teaches(String(input.id)))))
+      policy = judged && spec.station.controller !== undefined ? 'natura-1' : 'actions';
+  }
   const loadWorkspace: WorkspaceMode | undefined = replay
     ? 'replay'
     : (targetWorkspace ?? (workspace === 'agent' && policy === 'teleop' ? 'agent' : undefined));
@@ -1449,7 +1424,6 @@ async function load(
     else evalPresetId = presetId;
     if (source !== undefined && source !== 'custom') noteRecentTask(presetId);
     if (source === undefined || fileName !== undefined) promptDrafts.delete(presetId);
-    if (policy === 'teacher' || policy === 'natura-1') evaluationPolicy = policy;
     if (policy === 'teleop') teleopUserPaused = false;
   }
   orchestratorUntilTick = 0;
@@ -1901,7 +1875,7 @@ async function importFile(file: File, expected?: WorkspaceMode) {
     if (expected === 'evaluation' && replay) throw new Error(t('needTask'));
     const key = replay ? 'custom' : taskKey(input);
     const liveTeleop = workspace === 'teleop' || workspace === 'agent';
-    const nextPolicy: Mode = liveTeleop ? 'teleop' : evaluation ? modeOf(evaluation) : 'teacher';
+    const nextPolicy: Mode = liveTeleop ? 'teleop' : evaluation ? modeOf(evaluation) : evaluationPolicy;
     const target = workspace === 'agent' ? 'agent' : undefined;
     await load(input, undefined, key, nextPolicy, undefined, file.name, undefined, target);
     if (!replay) remember(key, input);
@@ -1929,7 +1903,7 @@ async function importFiles(files: FileList | File[], expected?: WorkspaceMode) {
             episodes: { seeds: [0] },
           };
         if (isRecording(input) || isActions(input)) continue;
-        await request({ type: 'validateLoad', input, policy: 'teacher' });
+        await request({ type: 'validateLoad', input });
         if (operatorBlocked()) throw new Error(controlLine());
         importedBatch.push({ key: taskKey(input), input, name: file.name });
       } catch (error) {
@@ -1942,7 +1916,7 @@ async function importFiles(files: FileList | File[], expected?: WorkspaceMode) {
     if (importedBatch.length) {
       const first = importedBatch[0];
       const liveTeleop = workspace === 'teleop' || workspace === 'agent';
-      const nextPolicy: Mode = liveTeleop ? 'teleop' : evaluation ? modeOf(evaluation) : 'teacher';
+      const nextPolicy: Mode = liveTeleop ? 'teleop' : evaluation ? modeOf(evaluation) : evaluationPolicy;
       const target = workspace === 'agent' ? 'agent' : undefined;
       await load(first.input, undefined, first.key, nextPolicy, undefined, first.name, undefined, target);
       if (pickerOpen()) renderTaskPicker(true);
@@ -2629,10 +2603,6 @@ function bindUI() {
       report
     );
   });
-  el('policy').addEventListener('click', (event) => {
-    const policy = (event.target as Element).closest('button')?.dataset.value;
-    if (policy && policy !== session.policy.id) setPolicy(policy as Mode).catch(report);
-  });
   bind('script-debug', 'change', () =>
     setPolicy(el<HTMLInputElement>('script-debug').checked ? 'actions' : evaluationPolicy)
   );
@@ -3204,7 +3174,7 @@ async function start() {
   if (trustedOrigin) void refreshModels();
   await vlmStore.loadServerConfig();
   await restoreTasks();
-  await load(presets[opening], undefined, opening, 'teacher');
+  await load(presets[opening], undefined, opening);
   bindUI();
   view.onDraw = placeChip;
   setGhost(ghost);

@@ -30,8 +30,8 @@ bun run dev
 
 打开终端输出的本机地址，即可在浏览器 Workbench 中体验：
 
-- **任务与场景搭建（左侧面板）**：切换内置或导入的任务 JSON、编辑任务指令（支持基于首帧视觉的 VLM 看图改写），或进入 **Scene Builder** 从资产库点选/拖拽/旋转物品、用一句话让 VLM 自动组合桌面场景。
-- **评测（Evaluate）**：选择 `Teacher`（支持 `baseline` 与拟人化 `human` 风格）或 `Natura-1`（支持 **VLM orchestrator** 高层长程任务拆解与多帧时序校验），查看实时关节误差轨道与推理延迟并导出录制文件。
+- **任务与场景搭建（左侧面板）**：切换内置叠放任务（`stack-blocks`、`stack-three-blocks`、`stack-blocks-in-order`）或导入的任务 JSON、编辑任务指令（支持基于首帧视觉的 VLM 看图改写），或进入 **Scene Builder** 从资产库点选/拖拽/旋转物品、用一句话让 VLM 自动组合桌面场景。
+- **评测（Evaluate）**：使用 `Natura-1`（支持 **VLM orchestrator** 高层长程任务拆解与多帧时序校验）运行任务，或在 Inspector 的 **脚本调试** 中下发关节目标，查看实时关节误差轨道与推理延迟并导出录制文件。脚本化 Teacher（`baseline` 与拟人化 `human` 风格）通过 CLI `--policy teacher` 运行，其录制文件可在 **回放（Replay）** 中打开。
 - **遥控（Teleop）**：通过 `Live` / `Stage` 双模式 6-DOF 交互手柄与手部解剖示意面板直接操控或编排多阶段 `ymir-ir@1` 控制图。
 - **Agent 与外部 MCP 接入**：既可在浏览器内直接运行沙箱 Pi Agent，也可将 `bun run sim serve` 输出的 `mcpUrl` 与 `skillUrl` 配置给任意支持 Streamable HTTP MCP 的外部 Agent（如 Claude Code、Codex CLI 等）。外部 Agent 控机期间界面自动锁定仿真变更控件，点击 **停止并接管** 即可随时刹停双臂并收回控制权。
 
