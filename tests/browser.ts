@@ -471,19 +471,11 @@ const results = await inWorkbench(async (page) => {
   const front = await fromFront();
   assert.equal(front.projection.renderer, 'ymir-orbit@1');
   assert.notEqual(front.png, original.png);
-  await Bun.write(join(out, 'hardware-workcell.png'), Buffer.from(front.png.split(',')[1], 'base64'));
-  // The decorative housing is no part of the robot. It is off until turned on, dresses the orbit view alone and
-  // leaves the sensor frame as it is.
-  assert.equal(await page.locator('#housing').getAttribute('aria-pressed'), 'false');
-  await page.locator('#housing').click();
-  assert.equal(await page.evaluate(() => localStorage.getItem('ymir-housing')), 'on');
-  const dressed = await fromFront();
-  assert.notEqual(dressed.png, front.png, 'Housing missing from the operator view');
-  await Bun.write(join(out, 'dressed-workcell.png'), Buffer.from(dressed.png.split(',')[1], 'base64'));
+  // The orbit view always wears the decorative housing, and no control removes it. The sensor frame never has it.
+  assert.equal(await page.locator('#housing').count(), 0);
+  await Bun.write(join(out, 'dressed-workcell.png'), Buffer.from(front.png.split(',')[1], 'base64'));
   const restoredHead = await page.evaluate(() => window.ymir!.capture('head'));
   assert.equal(restoredHead.png, original.png, 'Exterior or its shadow leaked into the sensor capture');
-  await page.locator('#housing').click();
-  assert.equal((await fromFront()).png, front.png, 'Housing did not leave the operator view');
   await page.screenshot({ path: join(out, 'head-view.png') });
   await page.locator('#orbit').click();
   await page.locator('#fit').click();
@@ -823,6 +815,34 @@ for (const gloveGrip of [undefined, gripped.gloveGrip, 'off' as const]) {
     gloveGrip
   );
 }
+// Every page opens with the housing on, whatever an earlier version stored in the browser. A page that cannot load it
+// opens all the same and says so, which also gives the bare robot to compare with. The sensor frame is the same in all.
+await inWorkbench(async (page) => {
+  const views = () =>
+    page.evaluate(() => ({
+      front: window.ymir!.capture('orbit', { eye: [1.9, -1.4, 1.35], lookAt: [0.15, 0, 0.69] }).png,
+      head: window.ymir!.capture('head').png,
+    }));
+  const reload = async () => {
+    await page.reload();
+    await page.waitForFunction(() => !!window.ymir);
+  };
+  const dressed = await views();
+  assert(await page.locator('#message').isHidden());
+  await page.evaluate(() => localStorage.setItem('ymir-housing', 'off'));
+  await reload();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ymir-housing')), 'off');
+  const stale = await views();
+  assert.equal(stale.front, dressed.front, 'A stale preference changed the operator view');
+  assert.equal(stale.head, dressed.head);
+  await page.route('**/housing/*', (route) => route.abort());
+  await reload();
+  assert(await page.locator('#message').isVisible(), 'A housing that failed to load was not reported');
+  const bare = await views();
+  assert.notEqual(bare.front, dressed.front, 'Housing missing from the operator view');
+  assert.equal(bare.head, dressed.head, 'Housing leaked into the sensor capture');
+  await Bun.write(join(out, 'hardware-workcell.png'), Buffer.from(bare.front.split(',')[1], 'base64'));
+});
 // The push task without its actions: the robot holds still and the block stays.
 const failedPath = join(root, 'examples/push.json');
 const negative = await cli(['run', failedPath, '--record', join(out, 'failure.json')]);

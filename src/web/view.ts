@@ -15,7 +15,7 @@ import { SceneBuilderOverlay, type SceneRingState } from './scene-overlay';
 import type { TeleopSide, TeleopState, TeleopTargetSide } from '../task/teleop';
 import { isViewportRenderer, type ViewportRenderer } from './viewport';
 import { studioSurfaces, type Wood095 } from '../render/studio';
-import { columnTopM, loadHousing, robotHousing } from './robot-housing';
+import { columnTopM, robotHousing, type Shell } from './robot-housing';
 import type { ExposeOptions } from '../policy/natura-1/run';
 
 // Calibrated head FOV and eye-in-hand wrist cameras for Real-Robot URDF `nominal@0.40m` T-Canvas 448×384,
@@ -161,10 +161,8 @@ export class WorkcellView {
   private headInset: ViewportInsets = { left: 0, right: 0 };
   // Called after every operator frame, so overlays outside the canvas can follow the camera.
   onDraw?: () => void;
-  // The decorative housing, once it has been turned on.
+  // The decorative housing, which the orbit view always shows. It is no part of the robot.
   private housing?: T.Group;
-  // Whether the orbit view dresses the robot in the housing. It is no part of the robot, so it is off until asked for.
-  private housingOn = false;
   // The torso's column, on which the housing stands.
   private column?: T.Mesh;
   private mode: ViewMode = 'orbit';
@@ -186,6 +184,8 @@ export class WorkcellView {
     public spec: Workcell,
     // The work surface's decoded maps. The view builds its textures from them here, once, so no frame waits for one.
     wood: Wood095,
+    // The decorative housing's files, unless they could not be loaded.
+    shell?: Shell,
   ) {
     this.studio = studioSurfaces(wood);
     this.tableTopM = environmentOf(spec).tableTopM;
@@ -273,6 +273,10 @@ export class WorkcellView {
         piece.visible = false;
         place(shape, piece);
       }
+    }
+    if (this.column && shell) {
+      this.housing = robotHousing(shell);
+      this.scene.add(this.housing);
     }
     this.fixedNodes = this.poseNodes.length;
     this.fixedFinishes = this.finishes.length;
@@ -368,8 +372,10 @@ export class WorkcellView {
     const bounds = new T.Box3(),
       boxes: T.Box3[] = [];
     this.scene.updateMatrixWorld(true);
+    // The housing and the camera mount take turns with the view drawn last, so neither moves the framing.
     this.scene.traverseVisible((mesh) => {
       if (!(mesh instanceof T.Mesh) || mesh.name === 'floor' || this.sensorMount.has(mesh)) return;
+      if (this.housing && mesh.parent === this.housing) return;
       if (framing === 'tabletop' && mesh.name.startsWith('table_')) return;
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       const box = mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld);
@@ -740,24 +746,6 @@ export class WorkcellView {
     this.ghostOn = on;
     this.schedule();
   }
-  // Dresses the orbit view in the decorative housing, or shows the robot as its package states it. Every
-  // frame drawn after the returned promise resolves shows it.
-  async setHousing(on: boolean) {
-    this.housingOn = on;
-    if (on && this.column && !this.housing) {
-      const shell = await loadHousing();
-      // Another call may have dressed the view meanwhile, or another station replaced it.
-      if (this.disposed) return;
-      if (!this.housing) {
-        this.housing = robotHousing(shell);
-        this.housing.visible = false;
-        this.scene.add(this.housing);
-        this.seatHousing();
-      }
-    }
-    this.gpu?.clear();
-    this.schedule();
-  }
   private get camera() {
     return this.mode === 'orbit' ? this.orbit : this.head;
   }
@@ -946,10 +934,10 @@ export class WorkcellView {
     this.onDraw?.();
   }
   // Keep Orbit, Head, and Wrist views visually unified (same background, lighting, and surface materials).
-  // The housing shows in the orbit view alone, and only when it is turned on, so interior cameras never clip the
-  // exterior shell. It stands in place of the camera's own mount there.
+  // The housing shows in the orbit view alone, so interior cameras never clip the exterior shell. It stands in place
+  // of the camera's own mount there.
   private prepare(operator: boolean) {
-    const dressed = operator && this.housingOn && !!this.housing;
+    const dressed = operator && !!this.housing;
     if (this.housing) this.housing.visible = dressed;
     for (const mesh of this.sensorMount) mesh.visible = !dressed;
     const { scene, sun, fill, sky } = this;

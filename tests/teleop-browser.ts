@@ -724,7 +724,7 @@ summary = await inWorkbench(async (page) => {
     '#ghostty-host',
   ];
   const liveControls = [
-    '#orbit', '#head', '#fit', '#capture', '#viewport-renderer', '#inspect', '#ghost', '#housing',
+    '#orbit', '#head', '#fit', '#capture', '#viewport-renderer', '#inspect', '#ghost',
     '#language', '#settings-open', '#settings-close', '#sidebar-close', '#control-close', '#agent-tab-ctx',
     '#agent-vision-toggle', '#agent-vision-cams', '#teleop-camera-bar', '#agent-mcp-copy',
     '#agent-skill-copy', '#agent-skill-url-copy', '#control-take-over',
