@@ -609,6 +609,10 @@ export class WorkcellView {
     this.sceneOverlay.setState(state);
     this.schedule();
   }
+  setSceneReachZone(bounds?: [[number, number], [number, number]]) {
+    this.sceneOverlay.setReachZone(bounds);
+    this.schedule();
+  }
   setSceneHandleHover(hovered: boolean) {
     this.sceneOverlay.setHandleHover(hovered);
     this.schedule();
@@ -994,7 +998,7 @@ export class WorkcellView {
     renderer: T.WebGLRenderer | import('three/webgpu').WebGPURenderer,
     camera: T.PerspectiveCamera,
   ) {
-    // The ghost, teleop gizmos and scene-builder rings are operator overlays drawn over the finished frame with their own depth.
+    // The ghost, teleop gizmos and scene-builder guides are operator overlays drawn over the finished frame with their own depth.
     // Policy observations never include them.
     this.commandGroup.visible = this.hasGhost();
     const drawGhost = this.commandGroup.visible || this.previewGroup.visible;
@@ -1012,6 +1016,7 @@ export class WorkcellView {
         renderer.render(this.teleop.scene, camera);
       }
       if (this.sceneOverlay.enabled) {
+        this.sceneOverlay.showReachZone(camera !== this.head);
         renderer.clearDepth();
         renderer.render(this.sceneOverlay.scene, camera);
       }

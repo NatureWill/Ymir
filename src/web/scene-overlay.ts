@@ -7,6 +7,8 @@ export interface SceneRingState {
   radiusM: number;
   yawRad?: number;
   valid: boolean;
+  // Outside the arms' reach zone. A hint only: the placement stays valid.
+  outsideReach?: boolean;
   containerTarget?: { positionM: Vec3; radiusM: number };
 }
 
@@ -14,12 +16,41 @@ const COLOR_SELECTED = 0x2563eb;
 const COLOR_VALID = 0x16a34a;
 const COLOR_INVALID = 0xdc2626;
 const COLOR_HANDLE_HOVER = 0x1d4ed8;
+const COLOR_OUTSIDE_REACH = 0xd97706;
+
+type BoundsXY = [[number, number], [number, number]];
+const DASH_WIDTH_M = 0.0035;
+const DASH_M = 0.026;
+const GAP_M = 0.014;
+
+// A dashed rectangle as flat quads on z = 0, one dash along each side of each corner. Line materials draw dashes and
+// widths differently in WebGL and WebGPU, and a mesh draws the same in both. No quads overlap, so opacity is even.
+function dashedRectGeometry([[x0, y0], [x1, y1]]: BoundsXY) {
+  const positions: number[] = [];
+  const quad = (ax: number, ay: number, bx: number, by: number) =>
+    positions.push(ax, ay, 0, bx, ay, 0, bx, by, 0, ax, ay, 0, bx, by, 0, ax, by, 0);
+  const half = DASH_WIDTH_M / 2;
+  // Dashes start and end at the outer corners, and the gaps stretch to fit a whole number between them.
+  const dashes = (from: number, to: number): [number, number][] => {
+    const count = Math.round((to - from + GAP_M) / (DASH_M + GAP_M));
+    if (count < 2) return [[from, to]];
+    const step = (to - from - DASH_M) / (count - 1);
+    return Array.from({ length: count }, (_, i) => [from + i * step, from + i * step + DASH_M]);
+  };
+  for (const y of [y0, y1]) for (const [a, b] of dashes(x0 - half, x1 + half)) quad(a, y - half, b, y + half);
+  for (const x of [x0, x1])
+    for (const [a, b] of dashes(y0 - half, y1 + half))
+      quad(x - half, Math.max(a, y0 + half), x + half, Math.min(b, y1 - half));
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  return geometry;
+}
 
 function makeRingGeometry(inner: number, outer: number, segments = 64) {
   return new T.RingGeometry(inner, outer, segments);
 }
 
-// Lightweight 3D tabletop selection ring, yaw rotation knob, and container-drop indicator for Scene Builder.
+// Lightweight 3D tabletop reach-zone guide, selection ring, yaw rotation knob, and container-drop indicator for Scene Builder.
 export class SceneBuilderOverlay {
   readonly scene = new T.Scene();
   readonly group = new T.Group();
@@ -66,6 +97,16 @@ export class SceneBuilderOverlay {
   private containerRingMesh: T.Mesh;
   private containerFillMesh: T.Mesh;
 
+  private reachBounds?: BoundsXY;
+  private reachMat = new T.MeshBasicMaterial({
+    color: COLOR_SELECTED,
+    transparent: true,
+    opacity: 0.55,
+    side: T.DoubleSide,
+    depthWrite: false,
+  });
+  private reachMesh = new T.Mesh(new T.BufferGeometry(), this.reachMat);
+
   private selectedName?: string;
   private handleHovered = false;
 
@@ -107,12 +148,36 @@ export class SceneBuilderOverlay {
     this.containerGroup.add(this.containerFillMesh, this.containerRingMesh);
     this.containerGroup.visible = false;
 
-    this.group.add(this.selectionGroup, this.containerGroup);
+    this.reachMesh.visible = false;
+    this.group.add(this.reachMesh, this.selectionGroup, this.containerGroup);
     this.scene.add(this.group);
   }
 
   setTableTop(tableTopM: number) {
     this.tableTopM = tableTopM;
+    this.reachMesh.position.z = tableTopM + 0.0016;
+  }
+
+  // The dashed guide around the arms' reach zone. It stays until it is cleared, whatever is selected.
+  setReachZone(bounds?: BoundsXY) {
+    if (String(bounds) !== String(this.reachBounds)) {
+      this.reachBounds = bounds;
+      this.reachMesh.geometry.dispose();
+      this.reachMesh.geometry = bounds ? dashedRectGeometry(bounds) : new T.BufferGeometry();
+      this.reachMesh.position.z = this.tableTopM + 0.0016;
+    }
+    this.reachMesh.visible = Boolean(bounds);
+    this.updateVisibility();
+  }
+
+  // Only the operator's Orbit camera draws the reach guide. The Head camera never does, in the viewport or a capture.
+  showReachZone(shown: boolean) {
+    this.reachMesh.visible = shown && Boolean(this.reachBounds);
+  }
+
+  private updateVisibility() {
+    this.group.visible = Boolean(this.reachBounds || this.selectionGroup.visible);
+    this.enabled = this.group.visible;
   }
 
   setHandleHover(hovered: boolean) {
@@ -125,16 +190,14 @@ export class SceneBuilderOverlay {
 
   setState(state?: SceneRingState) {
     if (!state) {
-      this.enabled = false;
-      this.group.visible = false;
       this.selectionGroup.visible = false;
       this.containerGroup.visible = false;
       this.selectedName = undefined;
+      this.updateVisibility();
       return;
     }
-    this.enabled = true;
-    this.group.visible = true;
     this.selectionGroup.visible = true;
+    this.updateVisibility();
     this.selectedName = state.name;
 
     const r = Math.max(0.036, state.radiusM);
@@ -143,7 +206,13 @@ export class SceneBuilderOverlay {
     this.ringMesh.scale.set(r, r, 1);
     this.fillMesh.scale.set(r, r, 1);
 
-    const color = !state.valid ? COLOR_INVALID : state.containerTarget ? COLOR_VALID : COLOR_SELECTED;
+    const color = !state.valid
+      ? COLOR_INVALID
+      : state.outsideReach
+        ? COLOR_OUTSIDE_REACH
+        : state.containerTarget
+          ? COLOR_VALID
+          : COLOR_SELECTED;
     this.ringMat.color.setHex(color);
     this.fillMat.color.setHex(color);
     this.stemMat.color.setHex(color);
@@ -178,13 +247,15 @@ export class SceneBuilderOverlay {
   }
 
   pickYawHandle(raycaster: T.Raycaster): string | undefined {
-    if (!this.group.visible || !this.handleHitMesh.visible || !this.selectedName) return undefined;
+    if (!this.selectionGroup.visible || !this.handleHitMesh.visible || !this.selectedName) return undefined;
     this.group.updateMatrixWorld(true);
     const hits = raycaster.intersectObject(this.handleHitMesh, false);
     return hits.length > 0 ? this.selectedName : undefined;
   }
 
   dispose() {
+    this.reachMesh.geometry.dispose();
+    this.reachMat.dispose();
     this.ringMesh.geometry.dispose();
     this.fillMesh.geometry.dispose();
     this.stemMesh.geometry.dispose();

@@ -4,16 +4,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { groundOf, localManifest, root, sceneLoader, workcellDir } from '../src/host/local';
 import { instantiate, resolveTask } from '../src/task/task';
-import { resolveScene, sceneGround } from '../src/sim/scene';
+import { resolveScene, sceneGround, tableOf, type SceneGround } from '../src/sim/scene';
 import {
   buildSandboxTask,
+  clampXYToReachZone,
+  DEFAULT_REACH_ZONE_M,
   extractSandboxObjects,
   findContainerUnder,
   findFreeSpot,
   findFreeSpotForExisting,
+  isWithinReachZone,
   listCatalogObjects,
   moveSandboxObject,
+  objectFootprintOffsets,
   placeInsideContainer,
+  reachZoneOf,
   restingZ,
   rotateSandboxObject,
   toPlacement,
@@ -21,7 +26,7 @@ import {
   type SandboxObject,
   type WorkcellObjectEntry,
 } from '../src/scene/builder';
-import { composeSceneWithVlm, parseSceneComposePlan, readOpenAiChatStream, runSceneAgent, type SceneAgentEvent } from '../src/scene/compose';
+import { buildSceneComposeMessages, composeSceneWithVlm, materializeScenePlan, parseSceneComposePlan, readOpenAiChatStream, runSceneAgent, type SceneAgentEvent } from '../src/scene/compose';
 import type { Pose, Workcell } from '../src/sim/contract';
 
 async function runCli(args: string[], env?: Record<string, string>) {
@@ -108,9 +113,9 @@ describe('Scene Builder pose editing', () => {
       await Bun.write(from, JSON.stringify(buildSandboxTask(ground, objects, spec)));
       for (const yawDeg of [undefined, 30]) {
         const yawRad = yawDeg === undefined ? tilted.yawRad : Math.PI / 6;
-        const expected = moveSandboxObject(objects, tool.name, [0.6, 0.1], spec, ground, { yawRad })!.objects;
-        expect(expected[0]).toEqual({ ...tilted, positionM: [0.6, 0.1, 0.5471], yawRad });
-        const place = tool.name + '@0.6,0.1' + (yawDeg === undefined ? '' : ',' + yawDeg);
+        const expected = moveSandboxObject(objects, tool.name, [0.56, 0.1], spec, ground, { yawRad })!.objects;
+        expect(expected[0]).toEqual({ ...tilted, positionM: [0.56, 0.1, 0.5471], yawRad });
+        const place = tool.name + '@0.56,0.1' + (yawDeg === undefined ? '' : ',' + yawDeg);
         const cli = await runCli(['scene', 'build', '--from', from, '--place', place], { YMIR_WORKCELL_DIR: dir });
         expect(cli.stderr).toBe('');
         expect(cli.code).toBe(0);
@@ -121,7 +126,7 @@ describe('Scene Builder pose editing', () => {
           async () => ({
             content: '',
             toolCalls: [
-              { id: 'move', name: 'place_object', arguments: JSON.stringify({ name: tool.name, x: 0.6, y: 0.1, yawDeg }) },
+              { id: 'move', name: 'place_object', arguments: JSON.stringify({ name: tool.name, x: 0.56, y: 0.1, yawDeg }) },
               { id: 'remove', name: 'remove_object', arguments: JSON.stringify({ name: tool.name }) },
             ],
           }),
@@ -452,6 +457,147 @@ describe('Scene Builder core & VLM composer', () => {
     expect(events.some((e) => e.type === 'tool_call' && e.name === 'set_scene')).toBe(true);
     expect(events.some((e) => e.type === 'reasoning')).toBe(true);
     expect(events.some((e) => e.type === 'done')).toBe(true);
+  });
+});
+
+describe('Scene Builder reach zone', () => {
+  const ground = groundOf();
+  const [[x0, y0], [x1, y1]] = DEFAULT_REACH_ZONE_M;
+  const tableAt = (centerM: [number, number], halfSizeM: [number, number]): SceneGround => ({
+    fixtures: [],
+    surfaces: [{ ...ground.surfaces[0], centerM, halfSizeM }],
+  });
+  const box = (name: string, hx: number, hy: number): WorkcellObjectEntry => ({
+    name, massKg: 0.1, color: '#123456', boundsM: [[-hx, -hy, -0.02], [hx, hy, 0.02]],
+  });
+
+  test('intersects the default zone with the inset table, or offers the whole inset table', () => {
+    expect(DEFAULT_REACH_ZONE_M).toEqual([[0.34, -0.42], [0.74, 0.42]]);
+    expect(reachZoneOf(ground)).toEqual(DEFAULT_REACH_ZONE_M);
+    expect(reachZoneOf(tableAt([0.5, 0], [0.1, 0.2]))).toEqual([[0.415, -0.185], [0.585, 0.185]]);
+    expect(reachZoneOf(tableAt([0.8, 0], [0.2, 0.62]))).toEqual([[0.615, -0.42], [0.74, 0.42]]);
+    expect(reachZoneOf(tableAt([2, 0], [0.2, 0.3]))).toEqual([[1.815, -0.285], [2.185, 0.285]]);
+    // A table that is narrower than its margins has its center line.
+    expect(reachZoneOf(tableAt([0.5, 0], [0.01, 0.2]))).toEqual([[0.5, -0.185], [0.5, 0.185]]);
+  });
+
+  test('tests the center of an object, with the edges inside', () => {
+    expect(isWithinReachZone([x0, y0], ground)).toBe(true);
+    expect(isWithinReachZone([x1, y1, 0.9], ground)).toBe(true);
+    expect(isWithinReachZone([x1 + 0.001, 0], ground)).toBe(false);
+    expect(isWithinReachZone([0.5, y0 - 0.001, 0.5], ground)).toBe(false);
+  });
+
+  test('clamps the whole footprint where it fits, and else the center, always on the table', () => {
+    const small = box('small', 0.05, 0.02);
+    expect(clampXYToReachZone(small, 0.5, 0.1, ground)).toEqual([0.5, 0.1]);
+    expect(clampXYToReachZone(small, 2, -2, ground)).toEqual([0.69, -0.4]);
+    expect(clampXYToReachZone(small, 2, -2, ground, Math.PI / 2)).toEqual([0.72, -0.37]);
+    // Longer in x than the zone, so its center goes to the zone's edge. Its footprint would then hang over the near
+    // edge of the table, and moves back onto it.
+    const long = box('long', 0.25, 0.02);
+    expect(clampXYToReachZone(long, 2, 0, ground)).toEqual([0.74, 0]);
+    expect(clampXYToReachZone(long, 0, 0, ground)).toEqual([0.435, 0]);
+    const [tableLow] = tableOf(ground).tableAreaM;
+    expect(0.435 + objectFootprintOffsets(long).minX).toBeGreaterThanOrEqual(tableLow[0]);
+  });
+
+  test('searches the reach zone only when asked to', async () => {
+    const spec = await localManifest();
+    const blue = spec.objects.find((o) => o.name === 'blue_block')!;
+    const far: [number, number] = [0.95, 0.55];
+    expect(findFreeSpot(blue, [], spec, ground, far)!.positionM.slice(0, 2)).toEqual(far);
+    const first = findFreeSpot(blue, [], spec, ground, far, 0, { bounds: 'reach' })!;
+    expect(first.positionM.slice(0, 2)).toEqual([0.715, 0.395]);
+    expect(first).not.toHaveProperty('bounds');
+    // The corner is taken, and the next spot is in the zone too.
+    const red: SandboxObject = { name: 'red_block', positionM: [0.5, 0, first.positionM[2]], yawRad: 0 };
+    const moved = findFreeSpotForExisting([first, red], 'red_block', far, spec, ground, undefined, { bounds: 'reach' })!;
+    expect(isWithinReachZone(moved[1].positionM, ground)).toBe(true);
+    expect(validateSandboxObjects(moved, spec, ground).ok).toBe(true);
+    expect(findFreeSpotForExisting([first, red], 'red_block', far, spec, ground)![1].positionM.slice(0, 2)).toEqual(far);
+    expect(findFreeSpotForExisting([first], 'red_block', far, spec, ground, undefined, { bounds: 'reach' })).toBeUndefined();
+  });
+
+  test('finds the far end of the reach zone, and reports a full one while the table has room', async () => {
+    const base = await localManifest();
+    // The slab leaves free only the zone's low-y end, farther from the preferred corner than one spiral reaches.
+    const slab = box('slab', 0.2, 0.36);
+    const spec = { ...base, objects: [...base.objects, slab] };
+    const blue = spec.objects.find((o) => o.name === 'blue_block')!;
+    const at = (y: number): SandboxObject => ({ name: 'slab', positionM: [0.54, y, 0.5205], yawRad: 0 });
+    const end = findFreeSpot(blue, [at(0.06)], spec, ground, [0.74, 0.42], 0, { bounds: 'reach' })!;
+    expect(end.positionM[1]).toBeLessThan(-0.32);
+    expect(isWithinReachZone(end.positionM, ground)).toBe(true);
+
+    slab.boundsM = [[-0.25, -0.47, -0.02], [0.25, 0.47, 0.02]];
+    expect(findFreeSpot(blue, [at(0)], spec, ground, undefined, 0, { bounds: 'reach' })).toBeUndefined();
+    expect(findFreeSpot(blue, [at(0)], spec, ground)).toBeDefined();
+    const full = materializeScenePlan(
+      { placements: [{ name: 'slab', x: 0.54, y: 0 }, { name: 'blue_block', x: 0.95, y: 0 }] },
+      { instruction: '', spec, ground },
+    );
+    expect(full.objects.map((o) => o.name)).toEqual(['slab']);
+    expect(full.skipped).toEqual([{ name: 'blue_block', reason: 'no collision-free space within robot reach zone' }]);
+  });
+
+  test('set_scene moves out-of-reach placements into the zone and says so', async () => {
+    const spec = await localManifest();
+    const req = { instruction: '', spec, ground };
+    const made = materializeScenePlan(
+      {
+        placements: [
+          { name: 'blue_block', x: 0.95, y: 0.55 },
+          { name: 'red_block', x: 0.95, y: 0.55 },
+          { name: 'green_block', x: 0.5, y: 0 },
+        ],
+      },
+      req,
+    );
+    expect(made.objects.map((o) => o.name)).toEqual(['blue_block', 'red_block', 'green_block']);
+    expect(made.objects.every((o) => isWithinReachZone(o.positionM, ground))).toBe(true);
+    expect(made.repaired).toEqual([
+      'blue_block: moved into robot reach zone',
+      'red_block: moved into robot reach zone, nudged to nearest collision-free spot',
+    ]);
+    expect(validateSandboxObjects(made.objects, spec, ground)).toEqual({ ok: true });
+    expect(buildSceneComposeMessages(req)[0].content).toContain('reachZoneM=[[0.34,-0.42],[0.74,0.42]]');
+  });
+
+  test('place_object keeps to the zone where a manual move does not', async () => {
+    const spec = await localManifest();
+    const start: SandboxObject[] = [{ name: 'blue_block', positionM: [0.5, 0, 0.5255], yawRad: 0 }];
+    // The operator may put an object anywhere on the table.
+    const manual = moveSandboxObject(start, 'blue_block', [0.95, 0.5], spec, ground)!;
+    expect(manual.moved.positionM.slice(0, 2)).toEqual([0.95, 0.5]);
+    expect(isWithinReachZone(manual.moved.positionM, ground)).toBe(false);
+    expect(validateSandboxObjects(manual.objects, spec, ground).ok).toBe(true);
+
+    const calls = [
+      { name: 'blue_block', yawDeg: 0 },
+      { name: 'red_block', x: 0.2, y: -0.6 },
+      { name: 'green_block', x: 0.5, y: 0 },
+    ].map((args, i) => ({ id: `p${i}`, name: 'place_object', arguments: JSON.stringify(args) }));
+    const replies: string[] = [];
+    let turn = 0;
+    const result = await runSceneAgent({ instruction: '', spec, ground, currentObjects: manual.objects }, async (messages) => {
+      replies.splice(0, replies.length, ...messages.filter((m) => m.role === 'tool').map((m) => m.content!));
+      turn++;
+      if (turn === 1) return { content: '', toolCalls: calls };
+      return { content: '', toolCalls: turn === 2 ? [{ id: 'g', name: 'get_scene', arguments: '{}' }] : [] };
+    });
+    expect(result.objects.map((o) => [o.name, ...o.positionM.slice(0, 2)])).toEqual([
+      ['blue_block', 0.715, 0.395],
+      ['red_block', 0.365, -0.395],
+      ['green_block', 0.5, 0],
+    ]);
+    const adjusted = { adjusted: 'moved into robot reach zone', reachZoneM: DEFAULT_REACH_ZONE_M };
+    expect(replies.slice(0, 3).map((r) => JSON.parse(r))).toEqual([
+      { ok: true, name: 'blue_block', ...adjusted, x: 0.715, y: 0.395 },
+      { ok: true, name: 'red_block', ...adjusted, x: 0.365, y: -0.395 },
+      { ok: true, name: 'green_block' },
+    ]);
+    expect(JSON.parse(replies[3]).reachZoneM).toEqual(DEFAULT_REACH_ZONE_M);
   });
 });
 

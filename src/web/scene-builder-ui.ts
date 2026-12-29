@@ -10,16 +10,19 @@ import {
   findFreeSpotForExisting,
   instanceCounts,
   instanceOrdinal,
+  isWithinReachZone,
   listCatalogObjects,
   moveSandboxObject,
   nextInstanceName,
   objectFootprintOffsets,
   placeInsideContainer,
+  reachZoneOf,
   restingZ,
   rotateSandboxObject,
   validateSandboxObjects,
   type ObjectCategory,
   type SandboxObject,
+  type WorkcellObjectEntry,
 } from '../scene/builder';
 import { readOpenAiChatStream, runSceneAgent, type SceneAgentEvent } from '../scene/compose';
 import type { Key } from './locale';
@@ -86,6 +89,7 @@ export class SceneBuilderUI {
   private drag?: DragSession;
   private commitChain: Promise<void> = Promise.resolve();
   private thumbObserver?: IntersectionObserver;
+  private reachHinted = false;
 
   constructor(private readonly host: SceneBuilderHost) {
     this.bindEvents();
@@ -116,6 +120,7 @@ export class SceneBuilderUI {
     this.renderPickedBar();
     this.renderPlacedList();
     this.renderStageBar();
+    this.host.getView().setSceneReachZone(reachZoneOf(this.ground));
     this.syncOverlay();
   }
 
@@ -129,6 +134,7 @@ export class SceneBuilderUI {
     this.cancelDrag();
     this.draggingCatalogName = undefined;
     this.host.getView().setSceneOverlay(undefined);
+    this.host.getView().setSceneReachZone(undefined);
     el('scene-builder-pane').hidden = true;
     el('task-pane').hidden = false;
     el('sb-stage-bar').hidden = true;
@@ -145,6 +151,7 @@ export class SceneBuilderUI {
     el<HTMLTextAreaElement>('sb-task-prompt').placeholder = this.host.t('promptPlaceholder');
     el('sb-ai-go').textContent = this.host.t(this.composing ? 'sbAiStop' : 'sbAiGenerate');
     if (!this.active) return;
+    if (this.reachHinted) this.showReachHint(true);
     this.renderFilters();
     this.renderCatalog();
     this.renderPickedBar();
@@ -197,6 +204,14 @@ export class SceneBuilderUI {
     node.textContent = text;
     node.dataset.tone = tone;
     node.hidden = !text;
+    this.reachHinted = false;
+  }
+
+  // Says that an object is out of the arms' reach, and takes back only its own words once none is.
+  private showReachHint(outside: boolean) {
+    if (outside) this.setStatus(this.host.t('sbOutsideReach'));
+    else if (this.reachHinted) this.setStatus('');
+    this.reachHinted = outside;
   }
 
   private syncOverlay() {
@@ -204,21 +219,26 @@ export class SceneBuilderUI {
     const view = this.host.getView();
     if (!this.selectedName) {
       view.setSceneOverlay(undefined);
+      this.showReachHint(false);
       return;
     }
     const obj = this.objects.find((o) => o.name === this.selectedName);
     if (!obj) {
       this.selectedName = undefined;
       view.setSceneOverlay(undefined);
+      this.showReachHint(false);
       return;
     }
+    const outsideReach = !isWithinReachZone(obj.positionM, this.ground);
     view.setSceneOverlay({
       name: obj.name,
       positionM: obj.positionM,
       radiusM: this.radiusOf(obj, obj.yawRad, obj.rollRad, obj.pitchRad),
       yawRad: obj.yawRad,
       valid: true,
+      outsideReach,
     });
+    this.showReachHint(outsideReach);
   }
 
   private selectObject(name?: string) {
@@ -226,6 +246,13 @@ export class SceneBuilderUI {
     this.renderPlacedList();
     this.renderStageBar();
     this.syncOverlay();
+  }
+
+  // Where an object goes that the operator gave no point for: in the arms' reach, or elsewhere on the table once that is full.
+  private defaultSpot(entry: WorkcellObjectEntry, name: string) {
+    const find = (bounds: 'reach' | 'table') =>
+      findFreeSpot(entry, this.objects, this.host.getSpec(), this.ground, undefined, 0, { name, bounds });
+    return find('reach') ?? find('table');
   }
 
   // Places one more instance of a catalog object, whatever the table holds of it already: at the preferred point or
@@ -239,7 +266,9 @@ export class SceneBuilderUI {
     const name = nextInstanceName(asset, this.objects);
     let next = preferredXY && this.containerAt({ name, asset }, preferredXY)?.objects;
     if (!next) {
-      const spot = findFreeSpot(entry, this.objects, spec, this.ground, preferredXY, 0, { name });
+      const spot = preferredXY
+        ? findFreeSpot(entry, this.objects, spec, this.ground, preferredXY, 0, { name })
+        : this.defaultSpot(entry, name);
       if (spot) next = [...this.objects, spot];
     }
     if (!next) {
@@ -309,9 +338,7 @@ export class SceneBuilderUI {
       if (this.objects.some((o) => assetOf(o) === name)) continue;
       const entry = spec.objects.find((o) => o.name === name);
       if (!entry) continue;
-      const spot = findFreeSpot(entry, this.objects, spec, this.ground, undefined, 0, {
-        name: nextInstanceName(name, this.objects),
-      });
+      const spot = this.defaultSpot(entry, nextInstanceName(name, this.objects));
       if (spot) {
         this.objects = [...this.objects, spot];
         placedCount++;
@@ -771,12 +798,14 @@ export class SceneBuilderUI {
     const target = this.containerAt(obj, xy, objects)?.target;
     const container = target && this.objects.find((o) => o.name === target);
     const valid = validateSandboxObjects(objects, this.host.getSpec(), this.ground).ok || Boolean(container);
+    const outsideReach = !isWithinReachZone(obj.positionM, this.ground);
     this.host.getView().setSceneOverlay({
       name: dragging ? obj.name : undefined,
       positionM: obj.positionM,
       radiusM: this.radiusOf(obj, obj.yawRad, obj.rollRad, obj.pitchRad),
       yawRad: obj.yawRad,
       valid,
+      outsideReach,
       ...(container && {
         containerTarget: {
           positionM: container.positionM,
@@ -784,6 +813,7 @@ export class SceneBuilderUI {
         },
       }),
     });
+    this.showReachHint(outsideReach);
     return { target, valid };
   }
 
@@ -1113,6 +1143,7 @@ export class SceneBuilderUI {
             radiusM: this.radiusOf(obj, snapped, obj.rollRad, obj.pitchRad),
             yawRad: snapped,
             valid: drag.valid,
+            outsideReach: !isWithinReachZone(obj.positionM, this.ground),
           });
           return;
         }
