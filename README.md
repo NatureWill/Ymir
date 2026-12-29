@@ -20,7 +20,7 @@ A recording (`ymir-episode@1`) captures issued actions, sampled state, contact t
 | [`src/sim`](src/sim) | Bun and Worker | Fixed-tick 600 Hz episode runner, scenes, episode spec, scoring rules, action sources, measurements, and `ymir-episode@1` recording format. |
 | [`src/ir`](src/ir) | Bun and Worker | Physical System 0: [`ymir-ir@1`](src/ir/schema.ts) hybrid control graph schema, 4-pass [compiler](src/ir/compiler.ts), sandboxed [JS-to-IR frontend](src/ir/eval.ts), legacy lowering, and deterministic [`ir/motion`](src/ir/motion.ts) combinators. |
 | [`src/task`](src/task) | Bun and Worker | Task resolution, seeded episode assembly, built-in teachers, 600 Hz [RT kernel](src/task/manipulation/kernel.ts), [posture refraction](src/task/manipulation/posture.ts), and shared [TeleopRuntime](src/task/manipulation/runtime.ts). |
-| [`src/physics`](src/physics) | Bun and Worker | Physics adapter (`mujoco-wasm` default, `mujoco-native` sidecar alongside Bun) and optional glove-grip contact presets. |
+| [`src/physics`](src/physics) | Bun and Worker | Physics adapter (`mujoco-wasm` default, `mujoco-native` sidecar alongside Bun) and glove-grip contact presets (`high` by default on `mujoco-wasm`). |
 | [`src/robot`](src/robot) | Bun and Worker | ROKAE arm and Wuji Hand 2.1 executors (admission projector and 30 Hz / 250 Hz stream trackers). |
 | [`src/policy/natura-1`](src/policy/natura-1) | Bun and Browser | **Natura-1** session coordinator, PCHIP and T-Canvas `448×384` Sync / Dual-Phase Async controllers, temporal subtask runner, wire codec, transport, and trace validation. |
 | [`src/agent`](src/agent) | Bun and Browser | Shared 4 System-0 tools (`observe`, `compile`, `exec`, `control`), MCP Streamable HTTP server & control lease, Pi teleop extension, and Pi high-level VLM orchestrator for Natura-1. |
@@ -69,11 +69,14 @@ bun run sim run examples/push.json --policy teacher --physics mujoco-native --re
 bun run sim replay artifacts/push-native.json --physics mujoco-wasm
 ```
 
-Pass `--glove-grip high` (or `strong`, or `SLIDE,TORSION,ROLL`) on `mujoco-wasm` runs, batches, captures, or `serve` to increase hand-object contact friction and `condim 6` noslip iterations:
+On `mujoco-wasm`, runs, batches, captures, `serve`, and the Workbench page use the `high` glove grip by default. The grip raises hand-object contact friction with `condim 6` and noslip iterations, and the recording keeps it. Pass `--glove-grip strong` or `--glove-grip SLIDE,TORSION,ROLL` (or `?gloveGrip=` in the Workbench URL) to choose another grip, and `--glove-grip off` (`?gloveGrip=off`) to keep the package friction:
 
 ```sh
-bun run sim run examples/push.json --policy teacher --glove-grip high --record artifacts/push-grip.json
+bun run sim run examples/push.json --policy teacher --record artifacts/push-grip.json
+bun run sim run examples/push.json --policy teacher --glove-grip off --record artifacts/push-plain.json
 ```
+
+Only `mujoco-wasm` applies a glove grip. A command whose `--physics` names `mujoco-native` defaults to `off` for all its engines, and refuses an explicit grip. `sim e2e` and `sim bench` always run with `--glove-grip off`, so their two engines stay comparable.
 
 ### Tasks, Scenes, Captures & Embedding Libraries
 

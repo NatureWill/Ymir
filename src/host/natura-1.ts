@@ -302,7 +302,7 @@ export async function runNatura1(
       })),
     undefined,
     spec.station.id,
-    gloveGrip
+    gloveGrip ?? 'off'
   );
   return { episodes };
 }

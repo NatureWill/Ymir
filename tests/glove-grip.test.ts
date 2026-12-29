@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { localManifest, localPhysics, root } from '../src/host/local';
-import { checkGripEngine, parseGloveGrip, type GloveGrip } from '../src/physics/glove-grip';
+import { checkGripEngine, chooseGloveGrip, parseGloveGrip, type GloveGrip } from '../src/physics/glove-grip';
 import type { Physics } from '../src/physics/mujoco';
 import { readTrace } from '../src/policy/natura-1/recording';
 import { policies, type Workcell } from '../src/sim/contract';
@@ -55,6 +55,16 @@ test('a glove grip is a preset or three positive coefficients', () => {
   expect(parseGloveGrip('1.5, 0.02,0.001')).toEqual({ ...high, friction: [1.5, 0.02, 0.001] });
   for (const wrong of ['', 'extreme', 'toString', '1.8', '1,2', '1,2,3,4', '1,,3', '0,1,1', '1,-1,1', '1,NaN,1', '1,Infinity,1'])
     expect(() => parseGloveGrip(wrong)).toThrow('/glove-grip');
+});
+
+test('a command without the option grips high on the default engine and not at all beside another', () => {
+  expect(chooseGloveGrip(undefined)).toEqual(high);
+  expect(chooseGloveGrip(undefined, ['mujoco-wasm'])).toEqual(high);
+  for (const engines of [['mujoco-native'], ['mujoco-wasm', 'mujoco-native']]) expect(chooseGloveGrip(undefined, engines)).toBeUndefined();
+  for (const off of ['off', 'default', 'none']) expect(chooseGloveGrip(off)).toBeUndefined();
+  // A stated grip stands whatever the engines, and is refused where one of them cannot apply it.
+  expect(chooseGloveGrip('strong', ['mujoco-native'])).toEqual({ ...high, friction: [2.2, 0.035, 0.004] });
+  expect(() => chooseGloveGrip('extreme')).toThrow('/glove-grip');
 });
 
 test('a grip changes the hand geoms that touch objects and nothing else, on the state that asks for it', () => {
@@ -138,16 +148,18 @@ test('a reader refuses a grip no run records, and an engine that does not apply 
   expect(() => openEpisode(world, resolveTask(pushInput, spec), 42, { dynamics, gloveGrip: high })).toThrow('/glove-grip');
 });
 
+// One command of the CLI, with the JSON it printed.
+async function sim(...args: string[]) {
+  const child = Bun.spawn([process.execPath, resolve(root, 'src/host/cli.ts'), ...args], { stdout: 'pipe', stderr: 'pipe' });
+  const [output, diagnostic, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { code, reply: JSON.parse((code ? diagnostic : output).trim().split('\n').at(-1)!) };
+}
+
 test('the CLI records and replays a grip, and refuses it on another engine before anything starts', async () => {
-  const sim = async (...args: string[]) => {
-    const child = Bun.spawn([process.execPath, resolve(root, 'src/host/cli.ts'), ...args], { stdout: 'pipe', stderr: 'pipe' });
-    const [output, diagnostic, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    return { code, reply: JSON.parse((code ? diagnostic : output).trim().split('\n').at(-1)!) };
-  };
   const file = resolve(root, 'examples/push.json'),
     recording = join(directory, 'push.json'),
     out = join(directory, 'batch');
@@ -167,3 +179,36 @@ test('the CLI records and replays a grip, and refuses it on another engine befor
   const batch = await sim('batch', file, '--out', out, '--policy', 'teacher', '--glove-grip', '1.5,0.02,0.001');
   expect(batch).toMatchObject({ code: 0, reply: { gloveGrip: { friction: [1.5, 0.02, 0.001] }, errors: 0 } });
 }, 120_000);
+
+test('without the option the CLI grips high on the default engine, and off turns it off', async () => {
+  const file = resolve(root, 'examples/push.json'),
+    recording = join(directory, 'default.json'),
+    plain = join(directory, 'plain.json');
+  const run = await sim('run', file, '--policy', 'teacher', '--record', recording);
+  expect(run).toMatchObject({ code: 0, reply: { gloveGrip: high } });
+  expect((await Bun.file(recording).json()).gloveGrip).toEqual(high);
+  for (const engine of [[], ['--physics', 'mujoco-wasm']]) {
+    const off = await sim('run', file, '--ticks', '1', '--glove-grip', 'off', ...engine);
+    expect(off.code).toBe(0);
+    expect('gloveGrip' in off.reply).toBe(false);
+  }
+  expect(await sim('run', file, '--ticks', '1', '--physics', 'mujoco-wasm')).toMatchObject({ code: 0, reply: { gloveGrip: high } });
+  const off = await sim('run', file, '--policy', 'teacher', '--glove-grip', 'off', '--record', plain);
+  expect(off.code).toBe(0);
+  expect('gloveGrip' in (await Bun.file(plain).json())).toBe(false);
+}, 120_000);
+
+test('a command that names another engine runs without a grip unless it states one', async () => {
+  const file = resolve(root, 'examples/push.json'),
+    out = join(directory, 'engines');
+  const native = await sim('run', file, '--ticks', '1', '--physics', 'mujoco-native');
+  expect(native).toMatchObject({ code: 0, reply: { physics: { id: 'mujoco-native' } } });
+  expect('gloveGrip' in native.reply).toBe(false);
+  expect(await sim('run', file, '--ticks', '1', '--glove-grip', 'off', '--physics', 'mujoco-native')).toMatchObject({ code: 0 });
+  // Every engine of a batch runs the package's friction, the default engine included.
+  const batch = await sim('batch', file, '--out', out, '--policy', 'teacher', '--physics', 'mujoco-wasm,mujoco-native');
+  expect(batch).toMatchObject({ code: 0, reply: { errors: 0 } });
+  expect('gloveGrip' in batch.reply).toBe(false);
+  for (const engine of ['mujoco-wasm', 'mujoco-native'])
+    expect('gloveGrip' in (await Bun.file(join(out, 'push-block', engine, '42.json')).json())).toBe(false);
+}, 180_000);

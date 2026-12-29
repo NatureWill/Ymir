@@ -66,7 +66,7 @@ const runOf = (entry: Case, directory: string, engine: string) => [
   ...(entry.teacher ? ['--policy', 'teacher', '--teacher-style', 'baseline'] : []),
   ...(entry.actions ? ['--actions', resolve(directory, entry.actions)] : []),
   ...(entry.seed === undefined ? [] : ['--seed', String(entry.seed)]),
-  ...['--physics', engine],
+  ...['--physics', engine, '--glove-grip', 'off'],
 ];
 
 // Times the quick episodes of a cohort on one engine. The work timed is the work the end-to-end check compares, so

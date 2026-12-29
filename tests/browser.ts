@@ -709,13 +709,15 @@ const extended = await inWorkbench(async (page) => {
 });
 delete Bun.env.YMIR_WORKBENCH;
 delete Bun.env.YMIR_LIBRARIES;
-// A page opened with a glove grip runs with it as the CLI does. A replay takes the grip its recording names, whatever
-// the page has, and leaves the page's own runs as they were.
+// A page runs with the high glove grip, as the CLI does, unless its URL names another or turns it off. A replay takes
+// the grip its recording names, whatever the page has, and leaves the page's own runs as they were.
 const grippedPath = join(out, 'glove-grip-cli.json');
-await cli(['run', 'examples/push.json', '--policy', 'teacher', '--glove-grip', 'high', '--record', grippedPath]);
+await cli(['run', 'examples/push.json', '--policy', 'teacher', '--record', grippedPath]);
 const gripped = await readRecording(await Bun.file(grippedPath).json(), spec, readTrace);
+assert.deepEqual(gripped.gloveGrip, { friction: [1.8, 0.03, 0.003], condim: 6, noslipIterations: 2 });
 const pushTask = await Bun.file(join(root, 'examples/push.json')).json();
-for (const gloveGrip of [gripped.gloveGrip, undefined])
+for (const gloveGrip of [undefined, gripped.gloveGrip, 'off' as const]) {
+  const expected = gloveGrip === 'off' ? undefined : gripped.gloveGrip;
   await inWorkbench(
     async (page) => {
       const run = async (input: unknown, policy?: 'teacher') => {
@@ -724,8 +726,8 @@ for (const gloveGrip of [gripped.gloveGrip, undefined])
         return readRecording(await page.evaluate(() => window.ymir!.recording()), spec, readTrace);
       };
       const own = await run(pushTask, 'teacher');
-      assert.deepEqual(own.gloveGrip, gloveGrip);
-      if (gloveGrip) assert(compareRecording(gripped, own).matches);
+      assert.deepEqual(own.gloveGrip, expected);
+      if (expected) assert(compareRecording(gripped, own).matches);
       assert.deepEqual((await run(gripped)).gloveGrip, gripped.gloveGrip);
       assert((await page.evaluate(() => window.ymir!.state().comparison))?.matches);
       assert.equal(canonical(await run(pushTask, 'teacher')), canonical(own));
@@ -734,6 +736,7 @@ for (const gloveGrip of [gripped.gloveGrip, undefined])
     undefined,
     gloveGrip
   );
+}
 // The push task without its actions: the robot holds still and the block stays.
 const failedPath = join(root, 'examples/push.json');
 const negative = await cli(['run', failedPath, '--record', join(out, 'failure.json')]);

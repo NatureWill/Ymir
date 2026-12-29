@@ -23,7 +23,7 @@ import {
 import '../../examples';
 import { Episode } from '../sim/episode';
 import { Playback } from '../sim/playback';
-import { parseGloveGrip, type GloveGrip } from '../physics/glove-grip';
+import { chooseGloveGrip, type GloveGrip } from '../physics/glove-grip';
 import { Physics } from '../physics/mujoco';
 import { compareRecording, readRecording, type Recording } from '../sim/recording';
 import { primaryObject } from '../sim/rules';
@@ -287,7 +287,7 @@ function download(paths: string[]) {
 }
 async function handle(id: number, req: Request) {
   if (req.type === 'init') {
-    gloveGrip = parseGloveGrip(req.gloveGrip);
+    gloveGrip = chooseGloveGrip(req.gloveGrip);
     const [registry, libraries] = await Promise.all(
       ['stations', 'libraries'].map(async (name) => (await fetchFile(`./workcell/${name}.json`)).json())
     );

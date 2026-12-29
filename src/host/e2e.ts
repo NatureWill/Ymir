@@ -397,7 +397,9 @@ async function runEpisode(entry: Case, engine: string, directory: string, record
       ...(entry.teacher ? ['--policy', 'teacher', '--teacher-style', 'baseline'] : []),
       ...(entry.actions ? ['--actions', resolve(directory, entry.actions)] : []),
       ...(entry.seed === undefined ? [] : ['--seed', String(entry.seed)]),
-      ...['--physics', engine, '--record', recording],
+      // The engines are compared on the package's friction: only the default one applies a glove grip, and has the
+      // high one where a run names none.
+      ...['--physics', engine, '--glove-grip', 'off', '--record', recording],
     ],
     entry.libraries && { YMIR_LIBRARIES: entry.libraries.join(':') }
   );
