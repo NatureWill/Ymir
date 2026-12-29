@@ -25,6 +25,8 @@ import { modelRoute } from '../policy/natura-1/wire';
 import {
   canonical,
   horizonRange,
+  assetOf,
+  catalogEntry,
   isObject,
   readTaskPrompt,
   ticksFromSeconds,
@@ -73,7 +75,12 @@ let lang: 'en' | 'zh' =
   (!localStorage.getItem('ymir-language') && navigator.language.startsWith('zh'))
     ? 'zh'
     : 'en';
-const words = wording(() => locales[lang], () => spec),
+// An instance of a catalog object that the locale does not name reads as its catalog object.
+const words = wording(
+    () => locales[lang],
+    () => spec,
+    (name) => session?.task.scene.objects.find((o) => o.name === name)?.asset
+  ),
   { t, objectName } = words;
 // The built-in tasks of the loaded station's workcell by id, with the one the workbench opens with first: the
 // two-block stack where the workcell has it.
@@ -290,7 +297,7 @@ worker.onmessage = ({ data: { id, reply } }: MessageEvent<Envelope>) => {
     view.showObjects(names);
     const goal = session.goal;
     sounds.scene(
-      names.map((name) => spec.objects.find((e) => e.name === name)),
+      session.task.scene.objects.map((o) => catalogEntry(spec, o)),
       // A key sounds past half its travel.
       () => (goal ? 0.5 : 0)
     );
@@ -1137,11 +1144,13 @@ function showFrame(frame: Frame) {
   // The Inspector follows the object the success rule names first.
   const names = session.task.scene.objects.map((o) => o.name),
     primary = primaryObject(session.goal, names);
-  el('object-label').textContent = t('objectPosition').replace('{object}', objectName(names[primary]));
-  el('object-position').textContent = sample.objectPoses[primary]
-    .slice(0, 3)
-    .map((n) => n.toFixed(3))
-    .join(' / ');
+  // A scene the Scene Builder has cleared holds no object to follow.
+  el('object-label').textContent = t('objectPosition').replace('{object}', names.length ? objectName(names[primary]) : '—');
+  el('object-position').textContent =
+    sample.objectPoses[primary]
+      ?.slice(0, 3)
+      .map((n) => n.toFixed(3))
+      .join(' / ') ?? '—';
   el('travel').textContent =
     typeof result.travelM === 'number' ? `${(result.travelM * 1000).toFixed(1)} mm` : '—';
   el('contact').textContent =
@@ -1585,14 +1594,18 @@ async function operateOrchestrated() {
   const epoch = generation;
   playing = true;
   const sceneObjects = session.task.scene.objects.map((o) => {
-    const key = `object_${o.name}` as Key;
-    const enName = Object.hasOwn(locales.en, key) ? locales.en[key] : o.name;
-    const zhName = Object.hasOwn(locales.zh, key) ? locales.zh[key] : '';
+    // An instance the locales do not name is labelled as its catalog object.
+    const named = (strings: Record<Key, string>) =>
+      [o.name, assetOf(o)].map((name) => `object_${name}` as Key).find((key) => Object.hasOwn(strings, key));
+    const en = named(locales.en),
+      zh = named(locales.zh);
+    const enName = en ? locales.en[en] : o.name;
+    const zhName = zh ? locales.zh[zh] : '';
     const label = zhName && zhName !== enName ? `${enName} / ${zhName}` : enName;
     return {
       name: o.name,
       label,
-      isContainer: Boolean(spec.objects.find((e) => e.name === o.name)?.interiorM),
+      isContainer: Boolean(catalogEntry(spec, o)?.interiorM),
     };
   });
   operating = (async () => {
@@ -2286,7 +2299,7 @@ function bindUI() {
         ? session.task.scene.objects.map((o) => ({
             name: o.name,
             ...(o.positionM && { positionM: o.positionM }),
-            isContainer: Boolean(spec.objects.find((e) => e.name === o.name)?.interiorM),
+            isContainer: Boolean(catalogEntry(spec, o)?.interiorM),
           }))
         : [],
     isLocked: () => setupLocked() || workspace === 'replay',

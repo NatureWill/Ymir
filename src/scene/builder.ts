@@ -1,4 +1,4 @@
-import type { Placement, Vec3, Workcell } from '../sim/contract';
+import { assetOf, catalogEntry, objectName, type Placement, type Vec3, type Workcell } from '../sim/contract';
 import { checkStart, sceneGround, tableOf, type SceneGround } from '../sim/scene';
 import { instantiate, robotOf, seedsOf, type Task } from '../task/task';
 
@@ -18,8 +18,12 @@ export interface CatalogObjectSummary {
   joints: string[];
 }
 
+// An object the builder places: a catalog object under its own name, or with `asset` an instance of one under a name
+// of the instance's own, which may draw in its own `color`.
 export interface SandboxObject {
   name: string;
+  asset?: string;
+  color?: string;
   positionM: Vec3;
   yawRad: number;
   rollRad?: number;
@@ -29,6 +33,35 @@ export interface SandboxObject {
 }
 
 const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+// The name of one more instance of a catalog object in a scene: the object's own name while no object of the scene
+// has it, and then the name with the least number from 2 that leaves it free, as red_block_2. A name is at most 32
+// characters, so a long catalog name gives way to the number.
+export function nextInstanceName(asset: string, existing: readonly { name: string }[]): string {
+  const taken = new Set(existing.map((o) => o.name));
+  if (!taken.has(asset)) return asset;
+  for (let k = 2; ; k++) {
+    const suffix = `_${k}`,
+      name = asset.slice(0, 32 - suffix.length) + suffix;
+    if (!objectName.test(name)) throw new Error(`No instance name for ${asset}`);
+    if (!taken.has(name)) return name;
+  }
+}
+// How many objects of a scene are instances of each catalog object.
+export function instanceCounts(objects: readonly { name: string; asset?: string }[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const obj of objects) counts.set(assetOf(obj), (counts.get(assetOf(obj)) ?? 0) + 1);
+  return counts;
+}
+// The place of an object among the scene's instances of its catalog object, from 1, or nothing where it is the only
+// one: what tells the instances apart where they are listed.
+export function instanceOrdinal(
+  obj: { name: string; asset?: string },
+  objects: readonly { name: string; asset?: string }[],
+): number | undefined {
+  const same = objects.filter((o) => assetOf(o) === assetOf(obj));
+  return same.length > 1 ? same.findIndex((o) => o.name === obj.name) + 1 : undefined;
+}
 
 export function categorizeObject(entry: WorkcellObjectEntry): Exclude<ObjectCategory, 'all'> {
   if (entry.interiorM) return 'container';
@@ -150,7 +183,12 @@ export function clampXYToTable(
 }
 
 export function toPlacement(obj: SandboxObject): Placement {
-  const out: Placement = { name: obj.name, positionM: [...obj.positionM] };
+  const out: Placement = {
+    name: obj.name,
+    ...(obj.asset !== undefined && obj.asset !== obj.name && { asset: obj.asset }),
+    ...(obj.color !== undefined && { color: obj.color }),
+    positionM: [...obj.positionM],
+  };
   for (const key of ['yawRad', 'rollRad', 'pitchRad'] as const) {
     const angle = obj[key];
     if (angle !== undefined && Math.abs(angle) > 1e-9) out[key] = angle;
@@ -173,7 +211,8 @@ export function validateSandboxObjects(
   const catalog = new Map(spec.objects.map((o) => [o.name, o]));
   const placements = objects.map(toPlacement);
   for (const p of placements) {
-    if (!catalog.has(p.name)) return { ok: false, error: `Unknown catalog object: ${p.name}` };
+    if (!objectName.test(p.name)) return { ok: false, error: `Invalid object name: ${p.name}` };
+    if (!catalog.has(assetOf(p))) return { ok: false, error: `Unknown catalog object: ${assetOf(p)}` };
   }
   try {
     checkStart(
@@ -216,7 +255,7 @@ export function moveSandboxObject(
   options?: { yawRad?: number; detachFromGroup?: boolean },
 ) {
   const obj = objects.find((o) => o.name === name);
-  const entry = spec.objects.find((o) => o.name === name);
+  const entry = obj && catalogEntry(spec, obj);
   if (!obj || !entry) return undefined;
   const yawRad = options?.yawRad ?? obj.yawRad;
   const [x, y] = clampXYToTable(entry, rawXY[0], rawXY[1], ground, yawRad, obj.rollRad, obj.pitchRad);
@@ -240,7 +279,7 @@ export function rotateSandboxObject(
   options?: { clampXY?: boolean },
 ) {
   const obj = objects.find((o) => o.name === name);
-  const entry = spec.objects.find((o) => o.name === name);
+  const entry = obj && catalogEntry(spec, obj);
   if (!obj || !entry) return undefined;
   const rotated = { ...obj, yawRad: nextYaw };
   if (options?.clampXY) {
@@ -268,6 +307,8 @@ export function findFreeSpotForExisting(
   });
 }
 
+// A free spot for one more object of the catalog entry, nearest the preferred point. `instance` names the object and
+// gives its color where it is not the catalog object under its own name.
 export function findFreeSpot(
   entry: WorkcellObjectEntry,
   existing: SandboxObject[],
@@ -275,7 +316,14 @@ export function findFreeSpot(
   ground: SceneGround,
   preferredXY?: [number, number],
   yawRad = 0,
+  instance: { name?: string; color?: string } = {},
 ): SandboxObject | undefined {
+  const name = instance.name ?? entry.name;
+  const identity = {
+    name,
+    ...(name !== entry.name && { asset: entry.name }),
+    ...(instance.color !== undefined && { color: instance.color }),
+  };
   const { tableTopM, tableAreaM } = tableOf(ground);
   const [[tx0, ty0], [tx1, ty1]] = tableAreaM;
   const centerX = Math.min(tx1 - 0.14, Math.max(tx0 + 0.14, 0.54));
@@ -284,7 +332,7 @@ export function findFreeSpot(
 
   return searchSpiral(preferredXY ?? [centerX, centerY], (x, y) => {
     const [cx, cy] = clampXYToTable(entry, x, y, ground, yawRad);
-    const candidate: SandboxObject = { name: entry.name, positionM: [cx, cy, z], yawRad: round4(yawRad) };
+    const candidate: SandboxObject = { ...identity, positionM: [cx, cy, z], yawRad: round4(yawRad) };
     if (validateSandboxObjects([...existing, candidate], spec, ground).ok) return candidate;
     return undefined;
   });
@@ -317,7 +365,7 @@ export function findContainerUnder(
   let best: { name: string; dist: number } | undefined;
   for (const obj of objects) {
     if (obj.name === itemName) continue;
-    const entry = spec.objects.find((o) => o.name === obj.name);
+    const entry = catalogEntry(spec, obj);
     if (!entry?.interiorM) continue;
     const dx = x - obj.positionM[0];
     const dy = y - obj.positionM[1];
@@ -335,21 +383,30 @@ export function findContainerUnder(
   return best?.name;
 }
 
+// Puts an object of the scene, or one more, inside a container of the scene, both by their names there. An item the
+// scene does not hold yet is the catalog object of its name, or with `instance` an instance of that asset.
 export function placeInsideContainer(
   itemName: string,
   containerName: string,
   objects: SandboxObject[],
   spec: Workcell,
   ground: SceneGround,
+  instance: { asset?: string; color?: string } = {},
 ): { ok: true; objects: SandboxObject[] } | { ok: false; error: string } {
-  const itemEntry = spec.objects.find((o) => o.name === itemName);
-  const containerEntry = spec.objects.find((o) => o.name === containerName);
+  const existing = objects.find((o) => o.name === itemName);
+  const item: SandboxObject = existing ?? {
+    name: itemName,
+    ...(instance.asset !== undefined && instance.asset !== itemName && { asset: instance.asset }),
+    ...(instance.color !== undefined && { color: instance.color }),
+    positionM: [0, 0, 0],
+    yawRad: 0,
+  };
+  const itemEntry = catalogEntry(spec, item);
   const containerObj = objects.find((o) => o.name === containerName);
+  const containerEntry = containerObj && catalogEntry(spec, containerObj);
   if (!itemEntry || !containerEntry || !containerObj || !containerEntry.interiorM) {
     return { ok: false, error: `Container "${containerName}" does not support interior placement` };
   }
-  const existing = objects.find((o) => o.name === itemName);
-  const item: SandboxObject = existing ?? { name: itemName, positionM: [0, 0, 0], yawRad: 0 };
   const baseObjects = existing ? objects : [...objects, item];
 
   const [low, high] = containerEntry.interiorM;
@@ -427,6 +484,8 @@ export function extractSandboxObjects(task: Task, seed: number): SandboxObject[]
     return [
       {
         name: obj.name,
+        ...(obj.asset !== undefined && obj.asset !== obj.name && { asset: obj.asset }),
+        ...(obj.color !== undefined && { color: obj.color }),
         positionM: [...pose.positionM],
         yawRad: pose.yawRad ?? 0,
         ...(pose.rollRad !== undefined && { rollRad: pose.rollRad }),

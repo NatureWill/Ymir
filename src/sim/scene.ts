@@ -1,4 +1,4 @@
-import { InputError, type Placement, type Workcell } from './contract';
+import { assetOf, InputError, type Placement, type Workcell } from './contract';
 
 // A scene is everything of an episode but the robot. Its frame is its own: positions are in meters with z up, and the
 // robot stands at the origin.
@@ -33,7 +33,8 @@ export interface SceneGround {
   fixtures: Fixture[];
   contact?: Contact;
 }
-// An object of a scene. One without a position gets its pose from each episode.
+// An object of a scene: a catalog object, or with `asset` an instance of one under a name of its own, which may
+// state its own `color`. One without a position gets its pose from each episode.
 export type SceneObject = Omit<Placement, 'positionM'> & Partial<Pick<Placement, 'positionM'>>;
 // A scene as a file or a task states it: its own ground, or the scene it extends, and its objects.
 export interface SceneFile {
@@ -112,8 +113,12 @@ export function resolveScene(file: SceneFile, load: SceneLoader, at = '/scene', 
     surfaces: ground.surfaces,
     fixtures: ground.fixtures,
     ...(ground.contact && { contact: ground.contact }),
-    // Copies, so that changing a resolved scene leaves the file it came from as it was.
-    objects: [...(parent?.objects ?? []), ...(file.objects ?? [])].map((o) => ({ ...o })),
+    // Copies, so that changing a resolved scene leaves the file it came from as it was. An object that names itself
+    // as its asset is the catalog object, and a resolved scene says so in one way.
+    objects: [...(parent?.objects ?? []), ...(file.objects ?? [])].map(({ asset, ...o }) => ({
+      ...o,
+      ...(asset !== undefined && asset !== o.name && { asset }),
+    })),
   };
 }
 // The top of a scene's work surface and its horizontal extent, minimum then maximum x and y.
@@ -281,7 +286,8 @@ const inside = (inner: Placed, outer: Placed) =>
         return (x - center[0]) ** 2 + (y - center[1]) ** 2 <= radius * radius;
       })
     ));
-// Checks one start of a scene's objects against what may carry them, with `at(i)` the field of object i. An object
+// Checks one start of a scene's objects against what may carry them, with `at(i)` the field of object i and `catalog`
+// the workcell's objects by their catalog names. An object
 // and its jitter must fit above the work surface or above the top of one fixed box, as a counter beside a sink,
 // and stand apart from the others, or inside a container's interior. The work surface stays the one tabletop that
 // rules and teachers know. Objects that move together are posed against each other by the scene and are not
@@ -312,7 +318,7 @@ export function checkStart(
     // Each object as it stands against those it does not move with.
     placed: (Placed & { group: string })[] = [];
   starts.forEach((object, i) => {
-    const entry = catalog.get(object.name)!,
+    const entry = catalog.get(assetOf(object))!,
       leader = object.jitterWith === undefined ? undefined : starts.find((o) => o.name === object.jitterWith);
     if (
       object.jitterWith !== undefined &&

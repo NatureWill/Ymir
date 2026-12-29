@@ -1,4 +1,4 @@
-import type { Vec3, Workcell } from '../sim/contract';
+import { assetOf, catalogEntry, type Vec3, type Workcell } from '../sim/contract';
 import { sceneGround, tableOf, type SceneGround } from '../sim/scene';
 import type { Task } from '../task/task';
 import {
@@ -8,8 +8,11 @@ import {
   findContainerUnder,
   findFreeSpot,
   findFreeSpotForExisting,
+  instanceCounts,
+  instanceOrdinal,
   listCatalogObjects,
   moveSandboxObject,
+  nextInstanceName,
   objectFootprintOffsets,
   placeInsideContainer,
   restingZ,
@@ -153,8 +156,16 @@ export class SceneBuilderUI {
     return [name, ...this.objects.filter((o) => o.jitterWith === name).map((o) => o.name)];
   }
 
-  private radiusOf(name: string, yawRad = 0, rollRad?: number, pitchRad?: number): number {
-    const entry = this.host.getSpec().objects.find((o) => o.name === name);
+  // What a placed object is called: its catalog object's label, and where the table holds several instances of that
+  // catalog object, the instance's place among them, as "Red block #2".
+  private labelOf(obj: { name: string; asset?: string }): string {
+    const label = this.host.objectLabel(assetOf(obj));
+    const ordinal = instanceOrdinal(obj, this.objects);
+    return ordinal === undefined ? label : `${label} #${ordinal}`;
+  }
+
+  private radiusOf(obj: { name: string; asset?: string }, yawRad = 0, rollRad?: number, pitchRad?: number): number {
+    const entry = catalogEntry(this.host.getSpec(), obj);
     if (!entry) return 0.05;
     const fp = objectFootprintOffsets(entry, yawRad, rollRad, pitchRad);
     return Math.hypot(fp.maxX - fp.minX, fp.maxY - fp.minY) * 0.5 + 0.014;
@@ -204,7 +215,7 @@ export class SceneBuilderUI {
     view.setSceneOverlay({
       name: obj.name,
       positionM: obj.positionM,
-      radiusM: this.radiusOf(obj.name, obj.yawRad, obj.rollRad, obj.pitchRad),
+      radiusM: this.radiusOf(obj, obj.yawRad, obj.rollRad, obj.pitchRad),
       yawRad: obj.yawRad,
       valid: true,
     });
@@ -217,25 +228,19 @@ export class SceneBuilderUI {
     this.syncOverlay();
   }
 
-  private addObjectAt(name: string, preferredXY?: [number, number]) {
+  // Places one more instance of a catalog object, whatever the table holds of it already: at the preferred point or
+  // inside the container there, or else at a free spot. The first instance has the catalog object's name, and each
+  // further one a name of its own.
+  private addObjectAt(asset: string, preferredXY?: [number, number]) {
     const spec = this.host.getSpec();
-    const entry = spec.objects.find((o) => o.name === name);
+    const entry = spec.objects.find((o) => o.name === asset);
     if (!entry) return;
 
-    const existing = this.objects.some((o) => o.name === name);
-    if (existing && !preferredXY) {
-      this.selectObject(name);
-      return;
-    }
-
-    let next = preferredXY && this.containerAt(name, preferredXY)?.objects;
+    const name = nextInstanceName(asset, this.objects);
+    let next = preferredXY && this.containerAt({ name, asset }, preferredXY)?.objects;
     if (!next) {
-      if (existing && preferredXY) {
-        next = findFreeSpotForExisting(this.objects, name, preferredXY, spec, this.ground);
-      } else {
-        const spot = findFreeSpot(entry, this.objects, spec, this.ground, preferredXY);
-        if (spot) next = [...this.objects, spot];
-      }
+      const spot = findFreeSpot(entry, this.objects, spec, this.ground, preferredXY, 0, { name });
+      if (spot) next = [...this.objects, spot];
     }
     if (!next) {
       this.setStatus(this.host.t('sbNoSpace'), 'error');
@@ -300,10 +305,13 @@ export class SceneBuilderUI {
     const spec = this.host.getSpec();
     let placedCount = 0;
     for (const name of this.pickedAssets) {
-      if (this.objects.some((o) => o.name === name)) continue;
+      // A picked asset the table already holds an instance of stays as it is.
+      if (this.objects.some((o) => assetOf(o) === name)) continue;
       const entry = spec.objects.find((o) => o.name === name);
       if (!entry) continue;
-      const spot = findFreeSpot(entry, this.objects, spec, this.ground);
+      const spot = findFreeSpot(entry, this.objects, spec, this.ground, undefined, 0, {
+        name: nextInstanceName(name, this.objects),
+      });
       if (spot) {
         this.objects = [...this.objects, spot];
         placedCount++;
@@ -574,13 +582,13 @@ export class SceneBuilderUI {
     );
     this.thumbObserver = observer;
 
-    const placedSet = new Set(this.objects.map((o) => o.name));
+    const counts = instanceCounts(this.objects);
     grid.replaceChildren(
       ...items.map((item, idx) => {
         const card = document.createElement('div');
         card.className = 'sb-card';
         card.dataset.object = item.name;
-        card.dataset.placed = String(placedSet.has(item.name));
+        card.dataset.placed = String(counts.has(item.name));
         card.dataset.picked = String(this.pickedAssets.has(item.name));
         card.draggable = true;
         card.tabIndex = 0;
@@ -609,6 +617,12 @@ export class SceneBuilderUI {
         pickBtn.innerHTML = '<svg aria-hidden="true"><use href="#i-check" /></svg>';
         thumb.append(pickBtn);
 
+        // How many instances of the asset the table holds.
+        const count = document.createElement('span');
+        count.className = 'sb-card-count';
+        this.showCount(count, counts.get(item.name) ?? 0);
+        thumb.append(count);
+
         if (item.isContainer || item.joints.length > 0) {
           const badge = document.createElement('span');
           badge.className = 'sb-card-badge';
@@ -629,11 +643,20 @@ export class SceneBuilderUI {
     el('sb-empty-catalog').hidden = items.length > 0;
   }
 
+  private showCount(badge: HTMLElement, count: number) {
+    badge.hidden = count === 0;
+    badge.dataset.count = String(count);
+    badge.textContent = `×${count}`;
+    badge.title = this.host.t('sbInstanceCount').replace('{n}', String(count));
+  }
+
   private renderCatalogStates() {
-    const placedSet = new Set(this.objects.map((o) => o.name));
+    const counts = instanceCounts(this.objects);
     for (const card of el('sb-grid').querySelectorAll<HTMLElement>('.sb-card')) {
       const name = card.dataset.object!;
-      card.dataset.placed = String(placedSet.has(name));
+      card.dataset.placed = String(counts.has(name));
+      const badge = card.querySelector<HTMLElement>('.sb-card-count');
+      if (badge) this.showCount(badge, counts.get(name) ?? 0);
       card.dataset.picked = String(this.pickedAssets.has(name));
       const pickBtn = card.querySelector<HTMLButtonElement>('.sb-pick-btn');
       pickBtn?.setAttribute('aria-pressed', String(this.pickedAssets.has(name)));
@@ -681,7 +704,8 @@ export class SceneBuilderUI {
         sel.type = 'button';
         sel.className = 'sb-placed-select';
         sel.dataset.selectObj = obj.name;
-        sel.textContent = this.host.objectLabel(obj.name);
+        sel.textContent = this.labelOf(obj);
+        sel.title = obj.name;
 
         const del = document.createElement('button');
         del.type = 'button';
@@ -713,11 +737,11 @@ export class SceneBuilderUI {
     }
     hint.hidden = true;
     actions.hidden = false;
-    el('sb-sel-name').textContent = this.host.objectLabel(obj.name);
+    el('sb-sel-name').textContent = this.labelOf(obj);
 
     const spec = this.host.getSpec();
     const containers = this.objects.filter(
-      (o) => o.name !== obj.name && Boolean(spec.objects.find((e) => e.name === o.name)?.interiorM),
+      (o) => o.name !== obj.name && Boolean(catalogEntry(spec, o)?.interiorM),
     );
     const intoWrap = el('sb-into-wrap');
     intoWrap.hidden = containers.length === 0;
@@ -727,34 +751,36 @@ export class SceneBuilderUI {
         btn.type = 'button';
         btn.className = 'sb-stage-btn';
         btn.dataset.into = c.name;
-        btn.textContent = this.host.t('sbPutInto').replace('{target}', this.host.objectLabel(c.name));
+        btn.textContent = this.host.t('sbPutInto').replace('{target}', this.labelOf(c));
         return btn;
       }),
     );
   }
 
-  private containerAt(name: string, [x, y]: [number, number], objects = this.objects) {
+  // The container under a point and the scene with the item inside it, where it fits: an object of the scene by its
+  // name, or one more instance of its asset.
+  private containerAt(item: { name: string; asset?: string }, [x, y]: [number, number], objects = this.objects) {
     const spec = this.host.getSpec();
-    const target = findContainerUnder(name, x, y, this.objects, spec);
+    const target = findContainerUnder(item.name, x, y, this.objects, spec);
     if (!target) return;
-    const result = placeInsideContainer(name, target, objects, spec, this.ground);
+    const result = placeInsideContainer(item.name, target, objects, spec, this.ground, { asset: item.asset });
     if (result.ok) return { target, objects: result.objects };
   }
 
   private previewPlacement(obj: SandboxObject, objects: SandboxObject[], xy: [number, number], dragging: boolean) {
-    const target = this.containerAt(obj.name, xy, objects)?.target;
+    const target = this.containerAt(obj, xy, objects)?.target;
     const container = target && this.objects.find((o) => o.name === target);
     const valid = validateSandboxObjects(objects, this.host.getSpec(), this.ground).ok || Boolean(container);
     this.host.getView().setSceneOverlay({
       name: dragging ? obj.name : undefined,
       positionM: obj.positionM,
-      radiusM: this.radiusOf(obj.name, obj.yawRad, obj.rollRad, obj.pitchRad),
+      radiusM: this.radiusOf(obj, obj.yawRad, obj.rollRad, obj.pitchRad),
       yawRad: obj.yawRad,
       valid,
       ...(container && {
         containerTarget: {
           positionM: container.positionM,
-          radiusM: this.radiusOf(container.name, container.yawRad, container.rollRad, container.pitchRad),
+          radiusM: this.radiusOf(container, container.yawRad, container.rollRad, container.pitchRad),
         },
       }),
     });
@@ -968,16 +994,18 @@ export class SceneBuilderUI {
       const pt = view.pickTablePoint(e.clientX, e.clientY);
       const entry = spec.objects.find((o) => o.name === this.draggingCatalogName);
       if (!pt || !entry) return;
+      // A catalog card always brings one more instance, under the name the drop will give it.
       const xy: [number, number] = [pt[0], pt[1]];
-      const next = moveSandboxObject(this.objects, entry.name, xy, spec, this.ground, { detachFromGroup: true });
-      if (next) {
-        this.previewPlacement(next.moved, next.objects, xy, false);
-      } else {
-        const [x, y] = clampXYToTable(entry, pt[0], pt[1], this.ground);
-        const z = restingZ(entry, tableOf(this.ground).tableTopM);
-        const obj: SandboxObject = { name: entry.name, positionM: [x, y, z], yawRad: 0 };
-        this.previewPlacement(obj, [...this.objects, obj], xy, false);
-      }
+      const name = nextInstanceName(entry.name, this.objects);
+      const [x, y] = clampXYToTable(entry, pt[0], pt[1], this.ground);
+      const z = restingZ(entry, tableOf(this.ground).tableTopM);
+      const obj: SandboxObject = {
+        name,
+        ...(name !== entry.name && { asset: entry.name }),
+        positionM: [x, y, z],
+        yawRad: 0,
+      };
+      this.previewPlacement(obj, [...this.objects, obj], xy, false);
     });
     stage.addEventListener('dragleave', (e) => {
       if (!this.active || !this.draggingCatalogName) return;
@@ -1082,7 +1110,7 @@ export class SceneBuilderUI {
           view.setSceneOverlay({
             name: drag.name,
             positionM: obj.positionM,
-            radiusM: this.radiusOf(obj.name, snapped, obj.rollRad, obj.pitchRad),
+            radiusM: this.radiusOf(obj, snapped, obj.rollRad, obj.pitchRad),
             yawRad: snapped,
             valid: drag.valid,
           });

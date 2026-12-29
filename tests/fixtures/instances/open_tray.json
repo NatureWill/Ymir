@@ -1,0 +1,15 @@
+{
+  "massKg": 0.3,
+  "friction": [0.7, 0.004, 0.0001],
+  "color": "#b0b4b8",
+  "finish": { "roughness": 0.4, "metallic": 0.8 },
+  "interiorM": [[-0.062, -0.062, 0.008], [0.062, 0.062, 0.068]],
+  "geoms": [
+    { "type": "box", "posM": [0, 0, 0.004], "halfSizeM": [0.07, 0.07, 0.004] },
+    { "type": "box", "posM": [0.066, 0, 0.038], "halfSizeM": [0.004, 0.07, 0.03], "affordance": "handle" },
+    { "type": "box", "posM": [-0.066, 0, 0.038], "halfSizeM": [0.004, 0.07, 0.03], "affordance": "handle" },
+    { "type": "box", "posM": [0, 0.066, 0.038], "halfSizeM": [0.062, 0.004, 0.03] },
+    { "type": "box", "posM": [0, -0.066, 0.038], "halfSizeM": [0.062, 0.004, 0.03] },
+    { "type": "box", "posM": [0, 0, 0.0085], "halfSizeM": [0.02, 0.02, 0.0005], "color": "#202020", "collides": false }
+  ]
+}

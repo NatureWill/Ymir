@@ -990,7 +990,8 @@ def check_digest(content, file, origin):
 
 
 def task_object_names(task_paths):
-    """Object names referenced by one or more task (or scene) JSON files, following local `scene.extends` files."""
+    """Catalog objects referenced by one or more task (or scene) JSON files, following local `scene.extends` files.
+    A scene object is the catalog object of its name, or an instance of the one it names as its asset."""
     names = set()
 
     def walk_scene(scene, base_dir):
@@ -1002,8 +1003,8 @@ def task_object_names(task_paths):
             if parent.is_file():
                 walk_scene(json.loads(parent.read_text()), parent.parent)
         for obj in scene.get("objects") or ():
-            if isinstance(obj, dict) and isinstance(obj.get("name"), str):
-                names.add(obj["name"])
+            if isinstance(obj, dict) and isinstance(obj.get("asset", obj.get("name")), str):
+                names.add(obj.get("asset", obj["name"]))
 
     for raw in task_paths:
         path = Path(raw).resolve()

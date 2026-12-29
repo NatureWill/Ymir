@@ -1,17 +1,26 @@
-import { isObject, type Workcell } from '../sim/contract';
+import { assetOf, isObject, type Workcell } from '../sim/contract';
 import type { Result } from '../sim/recording';
 import { rules, type Goal } from '../sim/rules';
 import { resolveScene, type SceneFile } from '../sim/scene';
 import { loadBuiltin } from '../task/task';
 import type { Key } from './locale';
 
-// Names and quantities as the workbench writes them, in the current language and workcell.
-export function wording(locale: () => Record<Key, string>, spec: () => Workcell) {
+// Names and quantities as the workbench writes them, in the current language and workcell. `asset` gives the catalog
+// object a scene's object is an instance of, by the object's name in the scene, or nothing for a name it does not
+// know: a catalog object under its own name.
+export function wording(
+  locale: () => Record<Key, string>,
+  spec: () => Workcell,
+  asset: (name: string) => string | undefined = () => undefined
+) {
   const t = (key: Key) => locale()[key];
-  // The display name of a catalog object, or its catalog name when the locale has none.
-  function objectName(name: string) {
+  // The display name of an object: the locale's for its name, or else that of the catalog object it is an instance
+  // of, or else the name itself.
+  function objectName(name: string): string {
     const key = `object_${name}` as Key;
-    return Object.hasOwn(locale(), key) ? t(key) : name.replaceAll('_', ' ');
+    if (Object.hasOwn(locale(), key)) return t(key);
+    const catalog = asset(name);
+    return catalog !== undefined && catalog !== name ? objectName(catalog) : name.replaceAll('_', ' ');
   }
   // The display name of a moving part, and a position of its joint in degrees or millimeters.
   function partName(name: string) {
@@ -19,7 +28,8 @@ export function wording(locale: () => Record<Key, string>, spec: () => Workcell)
     return Object.hasOwn(locale(), key) ? t(key) : name.replaceAll('_', ' ');
   }
   function jointValue(object: string, joint: string, value: number | null = 0) {
-    const kind = spec().objects.find((o) => o.name === object)?.joints?.find((j) => j.name === joint)?.kind;
+    const catalog = asset(object) ?? object,
+      kind = spec().objects.find((o) => o.name === catalog)?.joints?.find((j) => j.name === joint)?.kind;
     return kind === 'slide' ? String(Number(((value ?? 0) * 1000).toFixed(1))) + ' mm' : degrees(value) + '°';
   }
   // The range a goal or step gives a joint, in degrees or millimeters.
@@ -31,9 +41,29 @@ export function wording(locale: () => Record<Key, string>, spec: () => Workcell)
         ? t('rangeAtLeast').replace('{min}', value(min))
         : t('rangeBetween').replace('{min}', value(min)).replace('{max}', value(max));
   }
-  return { t, spec, objectName, partName, jointValue, jointRange };
+  return {
+    t,
+    spec,
+    objectName,
+    partName,
+    jointValue,
+    jointRange,
+    // The same words for the objects of one scene, which names the instances it places.
+    within: (objects: readonly { name: string; asset?: string }[]): Words => {
+      const assets = new Map(objects.map((o) => [o.name, assetOf(o)]));
+      return wording(locale, spec, (name) => assets.get(name) ?? asset(name));
+    },
+  };
 }
-export type Words = ReturnType<typeof wording>;
+export interface Words {
+  t(key: Key): string;
+  spec(): Workcell;
+  objectName(name: string): string;
+  partName(name: string): string;
+  jointValue(object: string, joint: string, value?: number | null): string;
+  jointRange(object: string, joint: string, range: Record<string, unknown>): string;
+  within(objects: readonly { name: string; asset?: string }[]): Words;
+}
 export const degrees = (radians: number | null = 0) => String(Number((((radians ?? 0) * 180) / Math.PI).toFixed(1)));
 export const mm = (meters: number | null = 0) => String(Number(((meters ?? 0) * 1000).toFixed(1)));
 const count = (list: unknown) => String(Array.isArray(list) ? list.length : 0);
@@ -104,11 +134,17 @@ export function addPresentation<G>(type: string, presentation: Presentation<G>) 
 function presentationOf(type: string) {
   return Object.hasOwn(goals, type) ? (goals[type as keyof typeof goals] as Presentation<Goal>) : added.get(type);
 }
-// The names of the objects of a task's scene as its file states it: the scene itself, or one of the repository's.
+// The objects of a task's scene as its file states it, each with its name and the catalog object it is an instance
+// of: the scene itself, or one of the repository's.
 function sceneObjects(scene: unknown) {
   try {
     const found = typeof scene === 'string' ? loadBuiltin(scene) : isObject(scene) ? { scene: scene as SceneFile, load: loadBuiltin } : undefined;
-    return found ? resolveScene(found.scene, found.load).objects.map((o) => String(o.name)) : [];
+    return found
+      ? resolveScene(found.scene, found.load).objects.map((o) => ({
+          name: String(o.name),
+          ...(typeof o.asset === 'string' && { asset: o.asset }),
+        }))
+      : [];
   } catch {
     return [];
   }
@@ -117,12 +153,16 @@ function sceneObjects(scene: unknown) {
 export function goalText(words: Words, input: unknown, short: boolean) {
   if (!isObject(input) || !isObject(input.success)) return words.t('noGoal');
   const success: Record<string, unknown> = input.success,
-    names = sceneObjects(input.scene).filter((name) => !words.spec().objects.find((o) => o.name === name)?.marker);
+    objects = sceneObjects(input.scene),
+    names = objects
+      .filter((object) => !words.spec().objects.find((o) => o.name === assetOf(object))?.marker)
+      .map((object) => object.name);
   const type = String(success.type),
     presentation = presentationOf(type);
   if (!presentation) return type;
   const object = typeof success.object === 'string' ? success.object : (names[0] ?? '');
-  return presentation.goal(words, { success, names, object }, short);
+  // An instance the locale does not name reads as its catalog object.
+  return presentation.goal(words.within(objects), { success, names, object }, short);
 }
 export function resultMetric(words: Words, goal: Goal, result: Result) {
   return presentationOf(goal.type)?.metric(words, goal, result) ?? '';

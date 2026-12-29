@@ -1,5 +1,5 @@
 import { Ajv, type ValidateFunction } from 'ajv';
-import { InputError, type Workcell } from './contract';
+import { catalogEntry, InputError, instanceEntry, type Workcell } from './contract';
 import { addedGoals, ruleOf, type Goal } from './rules';
 import taskSchema from './task.schema.json';
 
@@ -16,13 +16,18 @@ export function validGoal(value: unknown) {
     };
   return compiled.goal(value) ? undefined : compiled.goal.errors![0];
 }
+// The objects of a scene as a goal is checked against them: their names, or the objects themselves, of which those
+// that are instances of a catalog object name it as their asset.
+export type GoalObjects = (string | { name: string; asset?: string; color?: string })[];
 // A goal with its rule's defaults and the objects it scores, checked by its rule against the scene's objects.
-// `objects` names the scene's objects in order.
-export function resolveGoal(value: Goal, objects: string[], workcell: Workcell, at = '/success'): Goal {
-  const catalog = new Map(workcell.objects.map((o) => [o.name, o])),
+// `objects` gives the scene's objects in order. The rule reads each one's catalog entry under the object's own name.
+export function resolveGoal(value: Goal, objects: GoalObjects, workcell: Workcell, at = '/success'): Goal {
+  const declared = objects.map((object) => {
+      const ref = typeof object === 'string' ? { name: object } : object;
+      return instanceEntry(catalogEntry(workcell, ref)!, ref);
+    }),
     // A goal scores the objects and names a fixed marker only as its target.
-    names = objects.filter((name) => !catalog.get(name)!.marker),
-    declared = objects.map((name) => catalog.get(name)!);
+    names = declared.filter((entry) => !entry.marker).map((entry) => entry.name);
   const rule = ruleOf(value),
     goal = { ...value } as Record<string, unknown>;
   for (const [key, fallback] of Object.entries(rule.defaults ?? {})) goal[key] ??= fallback;
@@ -43,7 +48,7 @@ export function resolveGoal(value: Goal, objects: string[], workcell: Workcell, 
   return goal as unknown as Goal;
 }
 // A success rule given alone, as a run gives it beside a scene or a recording keeps it.
-export function readGoal(value: unknown, objects: string[], workcell: Workcell, at = '/success'): Goal {
+export function readGoal(value: unknown, objects: GoalObjects, workcell: Workcell, at = '/success'): Goal {
   const error = validGoal(value);
   if (error) throw new InputError(at + error.instancePath, error.message || 'Invalid goal');
   return resolveGoal(value as Goal, objects, workcell, at);

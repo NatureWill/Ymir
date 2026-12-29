@@ -1,4 +1,14 @@
-import { checkedHorizon, InputError, isObject, seamJoints, type Placement, type Workcell } from './contract';
+import {
+  catalogEntry,
+  checkedHorizon,
+  InputError,
+  isObject,
+  objectColor,
+  objectName,
+  seamJoints,
+  type Placement,
+  type Workcell,
+} from './contract';
 import { readGround, type SceneGround } from './scene';
 
 // One episode as it is run: every value settled, with nothing left to sample, default or look up. An episode reads
@@ -13,7 +23,8 @@ export interface EpisodeSpec {
   scene: {
     // The fixed part of the scene: its work surface and fixtures.
     ground: SceneGround;
-    // The objects in the order every per-object list follows, each where it starts.
+    // The objects in the order every per-object list follows, each where it starts. An instance of a catalog object
+    // keeps its `asset` and `color`, so a replay composes the scene the episode ran in.
     objects: Placement[];
   };
 }
@@ -32,10 +43,16 @@ export function readSpec(value: unknown, workcell: Workcell): EpisodeSpec {
   if (!isObject(scene) || !Array.isArray(scene.objects)) throw fail('/scene', 'Expected a scene');
   readGround(scene.ground, '/spec/scene/ground');
   scene.objects.forEach((object, i) => {
-    const entry = workcell.objects.find((o) => o.name === object?.name);
+    const named =
+        isObject(object) &&
+        typeof object.name === 'string' &&
+        objectName.test(object.name) &&
+        (object.asset === undefined || (typeof object.asset === 'string' && objectName.test(object.asset))) &&
+        (object.color === undefined || (typeof object.color === 'string' && objectColor.test(object.color))),
+      entry = named ? catalogEntry(workcell, object) : undefined;
     if (
       !entry ||
-      scene.objects.findIndex((o) => o.name === object.name) !== i ||
+      scene.objects.findIndex((o) => o?.name === object.name) !== i ||
       !finite(object.positionM, 3) ||
       !(object.yawRad === undefined || Number.isFinite(object.yawRad)) ||
       !(object.rollRad === undefined || Number.isFinite(object.rollRad)) ||
@@ -50,7 +67,7 @@ export function readSpec(value: unknown, workcell: Workcell): EpisodeSpec {
         );
       })
     )
-      throw fail(`/scene/objects/${i}`, 'Expected an object of the workcell, once, at a pose');
+      throw fail(`/scene/objects/${i}`, 'Expected an object of the workcell or an instance of one, named once, at a pose');
   });
   return spec;
 }

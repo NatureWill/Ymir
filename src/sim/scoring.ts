@@ -1,4 +1,4 @@
-import type { Workcell } from './contract';
+import { catalogEntry, instanceEntry, type Workcell } from './contract';
 import type { Measurement } from './measurement';
 import { startRule, type Goal, type Metric } from './rules';
 import type { RuleScorer, Scene, Verdict } from './rules/rule';
@@ -14,15 +14,16 @@ export type Outcome = {
   robotGeoms: string[];
   finalObjectPoses: number[][];
 } & { [K in Metric]?: number | null };
-// The scene a rule scores: the top of the work surface, and each object with its catalog entry and where it starts.
+// The scene a rule scores: the top of the work surface, and each object with the catalog entry of its asset, under
+// the object's own name, and where it starts.
 export function sceneOf({ scene }: EpisodeSpec, spec: Workcell): Scene {
   return {
     spec,
     tableTopM: scene.ground.surfaces[0].topM,
-    objects: scene.objects.map(({ name, positionM }) => ({
-      name,
-      catalog: spec.objects.find((o) => o.name === name)!,
-      initial: positionM,
+    objects: scene.objects.map((object) => ({
+      name: object.name,
+      catalog: instanceEntry(catalogEntry(spec, object)!, object),
+      initial: object.positionM,
     })),
   };
 }

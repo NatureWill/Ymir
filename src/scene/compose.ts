@@ -1,4 +1,4 @@
-import type { Vec3, Workcell } from '../sim/contract';
+import { assetOf, catalogEntry, type Workcell } from '../sim/contract';
 import { tableOf, type SceneGround } from '../sim/scene';
 import type { Task } from '../task/task';
 import {
@@ -7,6 +7,7 @@ import {
   findFreeSpot,
   findFreeSpotForExisting,
   listCatalogObjects,
+  nextInstanceName,
   objectCategories,
   placeInsideContainer,
   restingZ,
@@ -109,7 +110,7 @@ export const sceneAgentTools = [
     function: {
       name: 'set_scene',
       description:
-        'Replace the tabletop layout with a validated list of object placements, set the task id and manipulation prompt, and immediately update the live 3D scene. Automatically repairs minor overlaps and reports any skipped items.',
+        'Replace the tabletop layout with a validated list of object placements, set the task id and manipulation prompt, and immediately update the live 3D scene. Repeat a catalog name to place several instances of it: the first keeps the catalog name and the others are named NAME_2, NAME_3, ... in order. Automatically repairs minor overlaps and reports the placed instance names and any skipped items.',
       parameters: {
         type: 'object',
         required: ['placements'],
@@ -123,11 +124,11 @@ export const sceneAgentTools = [
               type: 'object',
               required: ['name'],
               properties: {
-                name: { type: 'string', description: 'Exact catalog object name' },
+                name: { type: 'string', description: 'Exact catalog object name. Repeat it in another placement for another instance' },
                 x: { type: 'number', description: 'Table X in meters (comfortable reach 0.42..0.70)' },
                 y: { type: 'number', description: 'Table Y in meters (+Y robot left, -Y robot right, reach -0.28..0.28)' },
                 yawDeg: { type: 'number', description: 'Yaw rotation around Z in degrees' },
-                inside: { type: 'string', description: 'Exact name of a container object already in placements to place this item inside' },
+                inside: { type: 'string', description: 'Exact name of a container already in placements to place this item inside: its catalog name, or NAME_2, NAME_3, ... for a later instance' },
               },
             },
           },
@@ -139,12 +140,14 @@ export const sceneAgentTools = [
     type: 'function' as const,
     function: {
       name: 'place_object',
-      description: 'Add or move a single catalog object on the table or inside an existing container without clearing other objects.',
+      description:
+        'Add or move a single object on the table or inside an existing container without clearing other objects. The name of an object on the table moves it. A catalog name that is not on the table adds it, and with `another` it adds one more instance, named NAME_2, NAME_3, ...',
       parameters: {
         type: 'object',
         required: ['name'],
         properties: {
-          name: { type: 'string', description: 'Exact catalog object name' },
+          name: { type: 'string', description: 'Exact catalog object name, or the name of an instance on the table' },
+          another: { type: 'boolean', description: 'Add one more instance of the catalog object even if one is on the table' },
           x: { type: 'number', description: 'Optional table X in meters' },
           y: { type: 'number', description: 'Optional table Y in meters' },
           yawDeg: { type: 'number', description: 'Optional yaw in degrees' },
@@ -192,7 +195,7 @@ export function buildSceneComposeMessages(req: SceneComposeRequest): SceneChatMe
 
   const currentLines = (req.currentObjects ?? []).map((obj) => {
     const yawDeg = Math.round((obj.yawRad * 180) / Math.PI);
-    return `- ${obj.name}: x=${obj.positionM[0].toFixed(3)}, y=${obj.positionM[1].toFixed(3)}, yawDeg=${yawDeg}${
+    return `- ${obj.name}${assetOf(obj) === obj.name ? '' : ` (instance of ${assetOf(obj)})`}: x=${obj.positionM[0].toFixed(3)}, y=${obj.positionM[1].toFixed(3)}, yawDeg=${yawDeg}${
       obj.jitterWith ? `, inside=${obj.jitterWith}` : ''
     }`;
   });
@@ -207,6 +210,7 @@ export function buildSceneComposeMessages(req: SceneComposeRequest): SceneChatMe
     '2. Call `set_scene` (for a new layout) or `place_object`/`remove_object` (for incremental edits) to build and validate the scene live.',
     '3. Always provide a concise kebab-case `id` and a clear manipulation `prompt` (matching the user language) in `set_scene`.',
     '4. Use ONLY exact catalog names. Never invent names. If `selectedAssets` are provided, include all of them unless the user asks otherwise.',
+    '   To place several of one object (e.g. three red blocks), repeat its catalog name in `placements`, once per instance. The instances are named NAME, NAME_2, NAME_3, ... in order.',
     '5. When `set_scene` succeeds with no issues, reply briefly in 1 sentence summarizing the scene.',
   ].join('\n');
 
@@ -295,10 +299,12 @@ function normalizePlanObject(obj: Record<string, unknown>): SceneComposePlan {
   };
 }
 
+// The scene a plan states, placement by placement. A placement names a catalog object, and each further placement of
+// the same catalog object is one more instance of it under a name of its own. A placement that names an instance of
+// the current scene, as `get_scene` lists them, keeps that instance's name and asset.
 export function materializeScenePlan(plan: SceneComposePlan, req: SceneComposeRequest): SceneComposeResult {
   const { tableTopM } = tableOf(req.ground);
   const catalogByName = new Map(req.spec.objects.map((o) => [o.name, o]));
-  const seen = new Set<string>();
   const repaired: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
 
@@ -309,16 +315,17 @@ export function materializeScenePlan(plan: SceneComposePlan, req: SceneComposeRe
 
   let objects: SandboxObject[] = [];
   for (const item of ordered) {
-    if (seen.has(item.name)) {
-      skipped.push({ name: item.name, reason: 'duplicate object' });
-      continue;
-    }
-    const entry = catalogByName.get(item.name);
+    const current = catalogByName.has(item.name) ? undefined : req.currentObjects?.find((o) => o.name === item.name);
+    const asset = current ? assetOf(current) : item.name;
+    const entry = catalogByName.get(asset);
     if (!entry) {
       skipped.push({ name: item.name, reason: 'unknown catalog object' });
       continue;
     }
-    seen.add(item.name);
+    // An instance of the current scene keeps its name while it is free. Any other placement takes the next one.
+    const kept = current !== undefined && !objects.some((o) => o.name === current.name);
+    const name = kept ? current.name : nextInstanceName(asset, objects);
+    const instance = { name, ...(kept && current.color !== undefined && { color: current.color }) };
 
     const yawRad = item.yawDeg !== undefined ? (item.yawDeg * Math.PI) / 180 : 0;
     const validJoints =
@@ -335,14 +342,14 @@ export function materializeScenePlan(plan: SceneComposePlan, req: SceneComposeRe
         : undefined;
 
     if (item.inside && objects.some((o) => o.name === item.inside)) {
-      const placedIn = placeInsideContainer(item.name, item.inside, objects, req.spec, req.ground);
+      const placedIn = placeInsideContainer(name, item.inside, objects, req.spec, req.ground, { asset, color: instance.color });
       if (placedIn.ok) {
         objects = placedIn.objects.map((o) =>
-          o.name === item.name && validJoints && Object.keys(validJoints).length > 0 ? { ...o, joints: validJoints } : o,
+          o.name === name && validJoints && Object.keys(validJoints).length > 0 ? { ...o, joints: validJoints } : o,
         );
         continue;
       }
-      repaired.push(`${item.name}: could not fit in ${item.inside}, placed on table`);
+      repaired.push(`${name}: could not fit in ${item.inside}, placed on table`);
     }
 
     const prefX = item.x ?? 0.54;
@@ -350,7 +357,8 @@ export function materializeScenePlan(plan: SceneComposePlan, req: SceneComposeRe
     const [cx, cy] = clampXYToTable(entry, prefX, prefY, req.ground, yawRad);
     const z = restingZ(entry, tableTopM, yawRad);
     const direct: SandboxObject = {
-      name: item.name,
+      ...instance,
+      ...(name !== asset && { asset }),
       positionM: [cx, cy, z],
       yawRad: Math.round(yawRad * 1e4) / 1e4,
       ...(validJoints && Object.keys(validJoints).length > 0 && { joints: validJoints }),
@@ -361,15 +369,15 @@ export function materializeScenePlan(plan: SceneComposePlan, req: SceneComposeRe
       continue;
     }
 
-    const free = findFreeSpot(entry, objects, req.spec, req.ground, [cx, cy], yawRad);
+    const free = findFreeSpot(entry, objects, req.spec, req.ground, [cx, cy], yawRad, instance);
     if (free) {
       objects = [
         ...objects,
         ...(validJoints && Object.keys(validJoints).length > 0 ? [{ ...free, joints: validJoints }] : [free]),
       ];
-      repaired.push(`${item.name}: nudged to nearest collision-free spot`);
+      repaired.push(`${name}: nudged to nearest collision-free spot`);
     } else {
-      skipped.push({ name: item.name, reason: 'no collision-free space on table' });
+      skipped.push({ name, reason: 'no collision-free space on table' });
     }
   }
 
@@ -506,6 +514,7 @@ export async function runSceneAgent(
           tableAreaM,
           objects: objects.map((o) => ({
             name: o.name,
+            ...(assetOf(o) !== o.name && { asset: assetOf(o) }),
             x: o.positionM[0],
             y: o.positionM[1],
             z: o.positionM[2],
@@ -555,7 +564,11 @@ export async function runSceneAgent(
         const name = typeof args.name === 'string' ? args.name.trim() : '';
         const inside = typeof args.inside === 'string' ? args.inside.trim() : undefined;
         emit({ type: 'tool_call', name: call.name, summary: inside ? `${name} → ${inside}` : name });
-        const entry = req.spec.objects.find((o) => o.name === name);
+        // The name of an object on the table moves it. A catalog name adds the object, or with `another` one more
+        // instance of it.
+        const another = args.another === true;
+        const onTable = another ? undefined : objects.find((o) => o.name === name);
+        const entry = onTable ? catalogEntry(req.spec, onTable) : req.spec.objects.find((o) => o.name === name);
         if (!entry) {
           emit({ type: 'tool_result', name: call.name, summary: `unknown "${name}"`, ok: false });
           messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ ok: false, error: `Unknown catalog object "${name}"` }) });
@@ -563,8 +576,9 @@ export async function runSceneAgent(
         }
         let ok = false;
         let errMsg = '';
+        const placedName = onTable ? onTable.name : nextInstanceName(entry.name, objects);
         if (inside && objects.some((o) => o.name === inside)) {
-          const res = placeInsideContainer(name, inside, objects, req.spec, req.ground);
+          const res = placeInsideContainer(placedName, inside, objects, req.spec, req.ground, { asset: entry.name });
           if (res.ok) {
             objects = res.objects;
             ok = true;
@@ -572,20 +586,20 @@ export async function runSceneAgent(
             errMsg = res.error;
           }
         } else {
-          const existing = objects.find((o) => o.name === name);
+          const existing = onTable;
           const yawRad = typeof args.yawDeg === 'number' && Number.isFinite(args.yawDeg) ? (args.yawDeg * Math.PI) / 180 : undefined;
           const pref: [number, number] | undefined =
             typeof args.x === 'number' && typeof args.y === 'number' ? [args.x, args.y] : undefined;
           if (existing) {
             const xy: [number, number] = pref ?? [existing.positionM[0], existing.positionM[1]];
-            const next = findFreeSpotForExisting(objects, name, xy, req.spec, req.ground, yawRad);
+            const next = findFreeSpotForExisting(objects, existing.name, xy, req.spec, req.ground, yawRad);
             if (next) {
               objects = next;
               ok = true;
             }
           } else {
             const xy = pref && clampXYToTable(entry, pref[0], pref[1], req.ground, yawRad);
-            const candidate = findFreeSpot(entry, objects, req.spec, req.ground, xy, yawRad);
+            const candidate = findFreeSpot(entry, objects, req.spec, req.ground, xy, yawRad, { name: placedName });
             if (candidate) {
               objects = [...objects, candidate];
               ok = true;
@@ -599,7 +613,7 @@ export async function runSceneAgent(
           await options.onSceneUpdate?.(objects, { id: sceneId, prompt, notes });
         }
         emit({ type: 'tool_result', name: call.name, summary: ok ? 'placed' : errMsg, ok });
-        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(ok ? { ok: true } : { ok: false, error: errMsg }) });
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(ok ? { ok: true, name: placedName } : { ok: false, error: errMsg }) });
         continue;
       }
 
