@@ -627,22 +627,20 @@ export class WorkcellView {
     if (!raycaster.ray.intersectPlane(plane, hit)) return undefined;
     return [hit.x, hit.y, this.tableTopM];
   }
-  beginObjectDrag(name: string) {
-    this.dragBaseMatrices.clear();
-    const idx = this.objectNames.indexOf(name);
-    if (idx < 0) return;
-    for (const mesh of this.objectShapes[idx]) {
-      this.dragBaseMatrices.set(mesh, mesh.matrix.clone());
-    }
+  private dragMeshes(names: string | string[]) {
+    return (Array.isArray(names) ? names : [names]).flatMap((name) => this.objectShapes[this.objectNames.indexOf(name)] ?? []);
   }
-  previewObjectDrag(name: string, originPos: Vec3, nextPos: Vec3, deltaYawRad: number) {
-    const idx = this.objectNames.indexOf(name);
-    if (idx < 0 || !this.dragBaseMatrices.size) return;
+  beginObjectDrag(names: string | string[]) {
+    this.dragBaseMatrices.clear();
+    for (const mesh of this.dragMeshes(names)) this.dragBaseMatrices.set(mesh, mesh.matrix.clone());
+  }
+  previewObjectDrag(names: string | string[], originPos: Vec3, nextPos: Vec3, deltaYawRad: number) {
+    if (!this.dragBaseMatrices.size) return;
     const toOrigin = new T.Matrix4().makeTranslation(-originPos[0], -originPos[1], -originPos[2]);
     const rot = new T.Matrix4().makeRotationZ(deltaYawRad);
     const toNext = new T.Matrix4().makeTranslation(nextPos[0], nextPos[1], nextPos[2]);
     const delta = toNext.multiply(rot).multiply(toOrigin);
-    for (const mesh of this.objectShapes[idx]) {
+    for (const mesh of this.dragMeshes(names)) {
       const base = this.dragBaseMatrices.get(mesh);
       if (!base) continue;
       mesh.matrix.copy(delta).multiply(base);
@@ -650,7 +648,14 @@ export class WorkcellView {
     }
     this.schedule();
   }
-  endObjectDrag() {
+  endObjectDrag(revert = false) {
+    if (revert) {
+      for (const [mesh, base] of this.dragBaseMatrices) {
+        mesh.matrix.copy(base);
+        mesh.matrixWorldNeedsUpdate = true;
+      }
+      this.schedule();
+    }
     this.dragBaseMatrices.clear();
   }
   private pointerRay(clientX: number, clientY: number) {

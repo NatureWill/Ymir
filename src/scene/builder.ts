@@ -1,6 +1,6 @@
 import type { Placement, Vec3, Workcell } from '../sim/contract';
 import { checkStart, sceneGround, tableOf, type SceneGround } from '../sim/scene';
-import { robotOf, type Task } from '../task/task';
+import { instantiate, robotOf, seedsOf, type Task } from '../task/task';
 
 export const objectCategories = ['all', 'container', 'articulated', 'fixed', 'props'] as const;
 export type ObjectCategory = (typeof objectCategories)[number];
@@ -111,6 +111,8 @@ export function objectFootprintOffsets(
   return { minX, maxX, minY, maxY, minZ, maxZ };
 }
 
+const hasTilt = (rollRad = 0, pitchRad = 0) => Math.abs(rollRad) > 1e-9 || Math.abs(pitchRad) > 1e-9;
+
 export function restingZ(
   entry: WorkcellObjectEntry,
   tableTopM: number,
@@ -119,11 +121,10 @@ export function restingZ(
   pitchRad?: number,
 ): number {
   const clearance = 0.0005;
-  if (rollRad !== undefined || pitchRad !== undefined) {
-    const { minZ } = objectFootprintOffsets(entry, yawRad, rollRad ?? 0, pitchRad ?? 0);
-    return round4(Math.max(tableTopM + clearance, tableTopM - minZ + clearance));
-  }
-  return round4(tableTopM - entry.boundsM[0][2] + clearance);
+  const minZ = hasTilt(rollRad, pitchRad)
+    ? objectFootprintOffsets(entry, yawRad, rollRad, pitchRad).minZ
+    : entry.boundsM[0][2];
+  return round4(tableTopM - minZ + clearance);
 }
 
 export function clampXYToTable(
@@ -149,19 +150,13 @@ export function clampXYToTable(
 }
 
 export function toPlacement(obj: SandboxObject): Placement {
-  const out: Placement = {
-    name: obj.name,
-    positionM: [round4(obj.positionM[0]), round4(obj.positionM[1]), round4(obj.positionM[2])],
-  };
-  if (Math.abs(obj.yawRad) > 1e-6) out.yawRad = round4(obj.yawRad);
-  if (obj.rollRad !== undefined && Math.abs(obj.rollRad) > 1e-6) out.rollRad = round4(obj.rollRad);
-  if (obj.pitchRad !== undefined && Math.abs(obj.pitchRad) > 1e-6) out.pitchRad = round4(obj.pitchRad);
-  if (obj.jitterWith) out.jitterWith = obj.jitterWith;
-  if (obj.joints && Object.keys(obj.joints).length > 0) {
-    const clean: Record<string, number> = {};
-    for (const [k, v] of Object.entries(obj.joints)) clean[k] = round4(v);
-    out.joints = clean;
+  const out: Placement = { name: obj.name, positionM: [...obj.positionM] };
+  for (const key of ['yawRad', 'rollRad', 'pitchRad'] as const) {
+    const angle = obj[key];
+    if (angle !== undefined && Math.abs(angle) > 1e-9) out[key] = angle;
   }
+  if (obj.jitterWith) out.jitterWith = obj.jitterWith;
+  if (obj.joints && Object.keys(obj.joints).length) out.joints = { ...obj.joints };
   return out;
 }
 
@@ -194,6 +189,85 @@ export function validateSandboxObjects(
   }
 }
 
+// As in seededStart, turn followers about the original leader before translating the group.
+function transformGroup(objects: SandboxObject[], origin: SandboxObject, next: SandboxObject): SandboxObject[] {
+  const [lx, ly, lz] = origin.positionM;
+  const dx = next.positionM[0] - lx;
+  const dy = next.positionM[1] - ly;
+  const dz = next.positionM[2] - lz;
+  const turn = next.yawRad - origin.yawRad;
+  const c = Math.cos(turn), s = Math.sin(turn);
+  return objects.map((obj) => {
+    if (obj === origin) return next;
+    if (obj.jitterWith !== origin.name) return obj;
+    const [x, y, z] = obj.positionM;
+    const rx = turn === 0 ? x : lx + (x - lx) * c - (y - ly) * s;
+    const ry = turn === 0 ? y : ly + (x - lx) * s + (y - ly) * c;
+    return { ...obj, positionM: [rx + dx, ry + dy, z + dz], yawRad: obj.yawRad + turn };
+  });
+}
+
+export function moveSandboxObject(
+  objects: SandboxObject[],
+  name: string,
+  rawXY: [number, number],
+  spec: Workcell,
+  ground: SceneGround,
+  options?: { yawRad?: number; detachFromGroup?: boolean },
+) {
+  const obj = objects.find((o) => o.name === name);
+  const entry = spec.objects.find((o) => o.name === name);
+  if (!obj || !entry) return undefined;
+  const yawRad = options?.yawRad ?? obj.yawRad;
+  const [x, y] = clampXYToTable(entry, rawXY[0], rawXY[1], ground, yawRad, obj.rollRad, obj.pitchRad);
+  // XY and world yaw leave support height unchanged. Only re-seat an upright, neutral follower on removal.
+  const moved: SandboxObject = { ...obj, positionM: [x, y, obj.positionM[2]], yawRad };
+  if (options?.detachFromGroup && obj.jitterWith !== undefined) {
+    delete moved.jitterWith;
+    if (!hasTilt(obj.rollRad, obj.pitchRad) && Object.values(obj.joints ?? {}).every((v) => v === 0)) {
+      moved.positionM[2] = restingZ(entry, tableOf(ground).tableTopM);
+    }
+  }
+  return { objects: transformGroup(objects, obj, moved), moved };
+}
+
+export function rotateSandboxObject(
+  objects: SandboxObject[],
+  name: string,
+  nextYaw: number,
+  spec: Workcell,
+  ground: SceneGround,
+  options?: { clampXY?: boolean },
+) {
+  const obj = objects.find((o) => o.name === name);
+  const entry = spec.objects.find((o) => o.name === name);
+  if (!obj || !entry) return undefined;
+  const rotated = { ...obj, yawRad: nextYaw };
+  if (options?.clampXY) {
+    const [x, y, z] = obj.positionM;
+    const [[x0, y0], [x1, y1]] = tableOf(ground).tableAreaM;
+    const fp = objectFootprintOffsets(entry, nextYaw, obj.rollRad, obj.pitchRad);
+    if (x + fp.minX < x0 || x + fp.maxX > x1 || y + fp.minY < y0 || y + fp.maxY > y1) {
+      rotated.positionM = [...clampXYToTable(entry, x, y, ground, nextYaw, obj.rollRad, obj.pitchRad), z];
+    }
+  }
+  return { objects: transformGroup(objects, obj, rotated), rotated };
+}
+
+export function findFreeSpotForExisting(
+  objects: SandboxObject[],
+  name: string,
+  preferredXY: [number, number],
+  spec: Workcell,
+  ground: SceneGround,
+  yawRad?: number,
+): SandboxObject[] | undefined {
+  return searchSpiral(preferredXY, (x, y) => {
+    const next = moveSandboxObject(objects, name, [x, y], spec, ground, { yawRad, detachFromGroup: true });
+    return next && validateSandboxObjects(next.objects, spec, ground).ok ? next.objects : undefined;
+  });
+}
+
 export function findFreeSpot(
   entry: WorkcellObjectEntry,
   existing: SandboxObject[],
@@ -206,17 +280,17 @@ export function findFreeSpot(
   const [[tx0, ty0], [tx1, ty1]] = tableAreaM;
   const centerX = Math.min(tx1 - 0.14, Math.max(tx0 + 0.14, 0.54));
   const centerY = (ty0 + ty1) / 2;
-  const baseX = preferredXY ? preferredXY[0] : centerX;
-  const baseY = preferredXY ? preferredXY[1] : centerY;
   const z = restingZ(entry, tableTopM, yawRad);
 
-  const tryAt = (x: number, y: number): SandboxObject | undefined => {
+  return searchSpiral(preferredXY ?? [centerX, centerY], (x, y) => {
     const [cx, cy] = clampXYToTable(entry, x, y, ground, yawRad);
     const candidate: SandboxObject = { name: entry.name, positionM: [cx, cy, z], yawRad: round4(yawRad) };
     if (validateSandboxObjects([...existing, candidate], spec, ground).ok) return candidate;
     return undefined;
-  };
+  });
+}
 
+function searchSpiral<T>([baseX, baseY]: [number, number], tryAt: (x: number, y: number) => T | undefined): T | undefined {
   const direct = tryAt(baseX, baseY);
   if (direct) return direct;
 
@@ -274,10 +348,9 @@ export function placeInsideContainer(
   if (!itemEntry || !containerEntry || !containerObj || !containerEntry.interiorM) {
     return { ok: false, error: `Container "${containerName}" does not support interior placement` };
   }
-  const hasItem = objects.some((o) => o.name === itemName);
-  const baseObjects = hasItem
-    ? objects
-    : [...objects, { name: itemName, positionM: [0, 0, 0] as Vec3, yawRad: 0 }];
+  const existing = objects.find((o) => o.name === itemName);
+  const item: SandboxObject = existing ?? { name: itemName, positionM: [0, 0, 0], yawRad: 0 };
+  const baseObjects = existing ? objects : [...objects, item];
 
   const [low, high] = containerEntry.interiorM;
   const u = (low[0] + high[0]) / 2;
@@ -302,23 +375,20 @@ export function placeInsideContainer(
 
   // 1) Try strict interior containment first (no jitterWith needed).
   for (const [dx, dy] of offsets) {
-    const next = baseObjects.map((obj) =>
-      obj.name === itemName
-        ? {
-            ...obj,
-            positionM: [round4(cx + dx), round4(cy + dy), z] as Vec3,
-            rollRad: undefined,
-            pitchRad: undefined,
-            jitterWith: undefined,
-          }
-        : obj,
-    );
+    const next = transformGroup(baseObjects, item, {
+      ...item,
+      positionM: [round4(cx + dx), round4(cy + dy), z],
+      rollRad: undefined,
+      pitchRad: undefined,
+      jitterWith: undefined,
+    });
     if (validateSandboxObjects(next, spec, ground).ok) return { ok: true, objects: next };
   }
 
   // 2) For shallow containers where an item sticks slightly above the rim, verify horizontal fit and link via jitterWith.
-  const itemSpanX = itemEntry.boundsM[1][0] - itemEntry.boundsM[0][0];
-  const itemSpanY = itemEntry.boundsM[1][1] - itemEntry.boundsM[0][1];
+  const fp = objectFootprintOffsets(itemEntry, item.yawRad);
+  const itemSpanX = fp.maxX - fp.minX;
+  const itemSpanY = fp.maxY - fp.minY;
   const intSpanX = high[0] - low[0];
   const intSpanY = high[1] - low[1];
   const fitsHorizontally =
@@ -327,24 +397,18 @@ export function placeInsideContainer(
     (containerEntry.interiorRadiusM === undefined ||
       Math.hypot(itemSpanX / 2, itemSpanY / 2) <= containerEntry.interiorRadiusM + 0.008);
   if (fitsHorizontally && !containerObj.jitterWith) {
+    const others = baseObjects
+      .filter((o) => o.name !== itemName && o.name !== containerName)
+      .map((o) => (o.jitterWith === containerName ? { ...o, jitterWith: undefined } : o));
     for (const [dx, dy] of offsets) {
       const candidateItem: SandboxObject = {
-        ...baseObjects.find((o) => o.name === itemName)!,
+        ...item,
         positionM: [round4(cx + dx), round4(cy + dy), z] as Vec3,
         rollRad: undefined,
         pitchRad: undefined,
         jitterWith: containerName,
       };
-      const others = baseObjects.filter((o) => o.name !== itemName && o.name !== containerName);
-      if (
-        !validateSandboxObjects(
-          [...others.map((o) => ({ ...o, jitterWith: undefined })), { ...candidateItem, jitterWith: undefined }],
-          spec,
-          ground,
-        ).ok
-      ) {
-        continue;
-      }
+      if (!validateSandboxObjects([...others, { ...candidateItem, jitterWith: undefined }], spec, ground).ok) continue;
       const next = baseObjects.map((obj) => (obj.name === itemName ? candidateItem : obj));
       if (validateSandboxObjects(next, spec, ground).ok) return { ok: true, objects: next };
     }
@@ -353,31 +417,25 @@ export function placeInsideContainer(
 }
 
 export function extractSandboxObjects(task: Task, seed: number): SandboxObject[] {
-  const entry = Array.isArray(task.episodes) ? task.episodes.find((e) => e.seed === seed) : undefined;
-  return task.scene.objects
-    .map((o) => {
-      const pose = entry?.poses?.[o.name];
-      const positionM = pose?.positionM ?? o.positionM;
-      if (!positionM) return undefined;
-      return {
-        name: o.name,
-        positionM: [round4(positionM[0]), round4(positionM[1]), round4(positionM[2])] as Vec3,
-        yawRad: round4(pose?.yawRad ?? o.yawRad ?? 0),
-        ...(pose?.rollRad !== undefined
-          ? { rollRad: round4(pose.rollRad) }
-          : o.rollRad !== undefined
-            ? { rollRad: round4(o.rollRad) }
-            : {}),
-        ...(pose?.pitchRad !== undefined
-          ? { pitchRad: round4(pose.pitchRad) }
-          : o.pitchRad !== undefined
-            ? { pitchRad: round4(o.pitchRad) }
-            : {}),
-        ...(o.jitterWith ? { jitterWith: o.jitterWith } : {}),
-        ...(pose?.joints ? { joints: { ...pose.joints } } : o.joints ? { joints: { ...o.joints } } : {}),
-      } satisfies SandboxObject;
-    })
-    .filter((x): x is SandboxObject => x !== undefined);
+  const seeded = seedsOf(task).includes(seed);
+  const objects = seeded ? instantiate(task, seed).scene.objects : task.scene.objects;
+  const poses = !seeded && Array.isArray(task.episodes) ? task.episodes.find((e) => e.seed === seed)?.poses : undefined;
+  return objects.flatMap((obj): SandboxObject[] => {
+    const pose = poses?.[obj.name] ?? obj;
+    if (!pose.positionM) return [];
+    const joints = pose.joints ?? obj.joints;
+    return [
+      {
+        name: obj.name,
+        positionM: [...pose.positionM],
+        yawRad: pose.yawRad ?? 0,
+        ...(pose.rollRad !== undefined && { rollRad: pose.rollRad }),
+        ...(pose.pitchRad !== undefined && { pitchRad: pose.pitchRad }),
+        ...(obj.jitterWith && { jitterWith: obj.jitterWith }),
+        ...(joints && { joints: { ...joints } }),
+      },
+    ];
+  });
 }
 
 export function buildSandboxTask(

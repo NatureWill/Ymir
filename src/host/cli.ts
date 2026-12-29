@@ -772,6 +772,7 @@ async function main() {
         clampXYToTable,
         extractSandboxObjects,
         findFreeSpot,
+        moveSandboxObject,
         placeInsideContainer,
         restingZ,
         validateSandboxObjects,
@@ -890,11 +891,15 @@ async function main() {
           }
           const entry = spec.objects.find((o) => o.name === name);
           if (!entry) throw new InputError('/place', `Unknown catalog object "${name}"`);
-          const yawRad = nums.length === 3 ? (nums[2] * Math.PI) / 180 : 0;
+          const yawRad = nums.length === 3 ? (nums[2] * Math.PI) / 180 : undefined;
+          const moved = moveSandboxObject(objects, name, [nums[0], nums[1]], spec, ground, { yawRad, detachFromGroup: true });
+          if (moved) {
+            objects = moved.objects;
+            continue;
+          }
           const [cx, cy] = clampXYToTable(entry, nums[0], nums[1], ground, yawRad);
           const z = restingZ(entry, tableTopM, yawRad);
-          objects = objects.filter((o) => o.name !== name);
-          objects.push({ name, positionM: [cx, cy, z], yawRad: Math.round(yawRad * 1e4) / 1e4 });
+          objects.push({ name, positionM: [cx, cy, z], yawRad: yawRad ?? 0 });
         }
         for (const name of selectedAssets) {
           if (objects.some((o) => o.name === name)) continue;
