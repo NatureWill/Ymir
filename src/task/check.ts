@@ -1,5 +1,5 @@
 import type { Physics } from '../physics/mujoco';
-import type { Vec3 } from '../sim/contract';
+import { catalogEntry, type Vec3 } from '../sim/contract';
 import { openEpisode } from './open';
 import { instantiate, type Task } from './task';
 
@@ -55,7 +55,7 @@ function rotate([w, x, y, z]: number[], [a, b, c]: Vec3): Vec3 {
 // left alone by the robot and stands in the camera's frame, whether the seeds differ, and whether the rule passes
 // with nothing done.
 export function checkStart(world: Physics, task: Task, seeds: number[], ticks: number): StartCheck {
-  const { camera, objects: catalog } = world.spec,
+  const { camera } = world.spec,
     tanY = Math.tan((camera.verticalFovDeg * Math.PI) / 360),
     tanX = (tanY * camera.width) / camera.height;
   // A world point in the camera's frame, which looks along its own -z with x to the right.
@@ -134,7 +134,7 @@ export function checkStart(world: Physics, task: Task, seeds: number[], ticks: n
     const run = openEpisode(world, task, seed, { horizonTicks: ticks });
     const start = run.measured.objects.map((o) => [...o.pose]);
     start.forEach((pose, i) => {
-      const [low, high] = catalog.find((entry) => entry.name === names[i])!.boundsM;
+      const [low, high] = catalogEntry(world.spec, task.scene.objects[i])!.boundsM;
       const placed = (local: Vec3): Vec3 => {
         const at = rotate(pose.slice(3), local);
         return [pose[0] + at[0], pose[1] + at[1], pose[2] + at[2]];

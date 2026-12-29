@@ -6,7 +6,7 @@ import { Natura1Run, type EpisodeHost, type Natura1InferenceMode } from '../poli
 import { modelRoute, requirePrompt } from '../policy/natura-1/wire';
 import { defaultBackend, type Backend } from '../physics/backend';
 import type { GloveGrip } from '../physics/glove-grip';
-import { InputError, type Natura1Policy, type Workcell } from '../sim/contract';
+import { catalogEntry, InputError, type Natura1Policy, type Workcell } from '../sim/contract';
 import type { EndAfterSuccessOptions } from '../sim/episode';
 import type { Natura1Trace, Recording, Result, Sample } from '../sim/recording';
 import type { AgentReasoningLevel, AgentServiceTier, VlmModelEntry } from '../vlm/config';
@@ -104,7 +104,7 @@ export async function runNatura1(
   const geometry = await trainingGeometry(await Bun.file(resolve(workcellDir, 'natura-1-training.json')).bytes());
   const sceneObjects = task.scene.objects.map((o) => ({
     name: o.name,
-    isContainer: Boolean(spec.objects.find((e) => e.name === o.name)?.interiorM),
+    isContainer: Boolean(catalogEntry(spec, o)?.interiorM),
   }));
   const sessions = async (stage: (seed: number) => Promise<Staged>) => {
     const episodes = [];

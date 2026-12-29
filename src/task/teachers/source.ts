@@ -1,4 +1,13 @@
-import { InputError, policies, teacherStyles, type TeacherStyle, type Vec3, type Workcell } from '../../sim/contract';
+import {
+  catalogEntry,
+  InputError,
+  instanceEntry,
+  policies,
+  teacherStyles,
+  type TeacherStyle,
+  type Vec3,
+  type Workcell,
+} from '../../sim/contract';
 import type { Physics } from '../../physics/mujoco';
 import type { LimbPose } from '../../sim/measurement';
 import { primaryObject, type Goal } from '../../sim/rules';
@@ -31,7 +40,7 @@ export interface TeacherContext {
   limbOf(bodies: string[]): (side: 'left' | 'right') => (q: number[]) => LimbPose;
   // A hand that reads where its thumb, index and middle fingertips stand.
   pinching(side: 'left' | 'right'): (q: number[]) => LimbPose;
-  // The position of an object among the scene's, and its manifest entry.
+  // The position of an object among the scene's, and the manifest entry of its catalog object under its own name.
   slotOf(name: string): number;
   entryOf(name: string): Workcell['objects'][number];
 }
@@ -79,7 +88,10 @@ export function teacherFor(goal: Goal, world: Physics, episode: EpisodeSpec, tea
     limbOf,
     pinching: limbOf(['thumb_tip', 'index_finger_tip', 'middle_finger_tip']),
     slotOf: (name) => names.indexOf(name),
-    entryOf: (name) => world.spec.objects.find((o) => o.name === name)!,
+    entryOf: (name) => {
+      const object = episode.scene.objects[names.indexOf(name)];
+      return instanceEntry(catalogEntry(world.spec, object)!, object);
+    },
   };
   return own(context);
 }

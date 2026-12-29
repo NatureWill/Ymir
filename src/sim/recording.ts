@@ -2,6 +2,7 @@ import { Ajv } from 'ajv';
 import {
   bytes64,
   canonical,
+  catalogEntry,
   checkCommands,
   humanTeacherPolicy,
   InputError,
@@ -144,7 +145,9 @@ export function readRecording(input: unknown, workcell: Workcell, readTrace: Tra
     spec = readSpec(input.spec, workcell),
     rec = input as unknown as Recording,
     horizonTicks = spec.horizonTicks,
-    objects = spec.scene.objects.map((o) => o.name);
+    // The scene's objects, each with the catalog entry of its asset.
+    objects = spec.scene.objects,
+    entries = objects.map((o) => catalogEntry(workcell, o)!);
   const goal = input.goal === undefined ? undefined : readGoal(input.goal, objects, workcell, '/goal');
   if (goal && canonical(goal) !== canonical(input.goal)) throw new InputError('/goal', 'Expected the resolved goal');
   // A recording from another engine names it, and it holds no Natura-1 run.
@@ -190,10 +193,10 @@ export function readRecording(input: unknown, workcell: Workcell, readTrace: Tra
   const strings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   // Every per-object list has one entry per object of the scene. Objects with moving parts add their joints.
   const count = objects.length;
-  const jointNames = objects.map((name) => workcell.objects.find((o) => o.name === name)!.joints?.map((j) => j.name) ?? []);
+  const jointNames = entries.map((entry) => entry.joints?.map((j) => j.name) ?? []);
   const jointed = jointNames.some((names) => names.length > 0);
   // An object with a seam adds how far its cells are severed, which only grows.
-  const cells = objects.map((name) => workcell.objects.find((o) => o.name === name)!.seam?.cells ?? 0),
+  const cells = entries.map((entry) => entry.seam?.cells ?? 0),
     sealed = cells.some((n) => n > 0);
   const severed = (value: unknown, before: number[][] | undefined) =>
     Array.isArray(value) &&

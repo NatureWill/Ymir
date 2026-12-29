@@ -1,6 +1,9 @@
 import type { DoubleBuffer, MainModule, MjData, MjModel } from '@mujoco/mujoco';
 import {
   canonical,
+  instanceEntry,
+  objectColor,
+  objectName,
   objectPartRef,
   partsKey,
   sha256,
@@ -11,7 +14,7 @@ import {
 } from '../sim/contract';
 import type { FingertipState, LimbPose, Measurement } from '../sim/measurement';
 import { groundDocument, type SceneGround } from '../sim/scene';
-import { defaultBackend, startPose, type Backend, type Dynamics, type Start } from './backend';
+import { defaultBackend, sceneRefs, startPose, type Backend, type Dynamics, type SceneObjectRef, type Start } from './backend';
 import type { GloveGrip } from './glove-grip';
 
 // Objects a task does not declare wait here, 1 m apart in model order, weightless and out of reach.
@@ -31,7 +34,11 @@ type SceneSeam = {
   rupture: number[];
 } & Pick<ObjectSeam, 'reachM' | 'minLoadN' | 'toughnessJPerM'>;
 type SceneBody = {
+  // The object's name in the scene, and the catalog object it is an instance of.
   name: string;
+  asset: string;
+  // The color the instance draws its untextured primitive shapes in, where the scene gives it one.
+  color?: string;
   body: number;
   geoms: number[];
   parts: ScenePart[];
@@ -45,6 +52,7 @@ type SceneBody = {
   { position: number; velocity: number; turnLimit?: number } | { mocap: number; marker: boolean }
 );
 type Entry = Workcell['objects'][number];
+type SceneRef = ReturnType<typeof sceneRefs>[number];
 // How often an object's angular speed limit is applied [1/s].
 const turnLimitHz = 120;
 // The primitive shapes of an object's base in its frame.
@@ -111,7 +119,8 @@ function partContacts(touched: Map<number, Set<string>>, name: (part: number) =>
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 // Every host rounds a square root alike, which Math.hypot leaves to it.
 const norm = (v: ArrayLike<number>) => Math.sqrt(dot(v, v));
-// The MJCF of a scene: the robot, what the scene's fixed part states, then each named object, in order.
+// The MJCF of a scene: the robot, what the scene's fixed part states, then each object's document, in order. A
+// catalog object's document has the object's name, an instance's the name `instanceFile` gives it.
 export function sceneDocument(ground: string, objects: string[]) {
   return (
     '<mujoco model="workcell"><include file="robot.xml"/>' +
@@ -120,6 +129,49 @@ export function sceneDocument(ground: string, objects: string[]) {
     '</mujoco>'
   );
 }
+// The document of an instance beside the catalog's, under a name no catalog object can have.
+export const instanceFile = (name: string) => `__inst_${name}`;
+const assetSection = /<asset(?:\s[^<>]*)?(?:\/>|>[\s\S]*?<\/asset>)/g,
+  bodySection = /<(worldbody|equality)(?:\s[^<>]*)?>[\s\S]*?<\/\1>/g,
+  attribute = (tag: string, key: string) => new RegExp(`\\s${key}="([^"]*)"`).exec(tag)?.[1];
+// The MJCF of one instance of a catalog object, from the object's own document as scripts/prepare_workcell.py writes
+// it. The first instance of an object in a scene keeps the document's meshes, textures and materials, and the others
+// leave them out and share them, as a model names each of them once. The bodies, joints, geoms and constraints take
+// the instance's name where they have the object's: an element named after the object, or after the object and an
+// underscore. The meshes and materials a geom draws keep their names. With a color, the untextured primitive geoms
+// draw in it and keep their opacity, so a shape that is not drawn stays so. scripts/physics_sidecar.py writes the
+// same document.
+export function instanceDocument(xml: string, asset: string, name: string, includeAssets: boolean, color?: string) {
+  // The materials that draw a texture, whose geoms keep their look.
+  const textured = new Set<string>();
+  for (const [section] of xml.matchAll(assetSection))
+    for (const [tag] of section.matchAll(/<material\b[^<>]*>/g))
+      if (attribute(tag, 'texture') !== undefined) textured.add(attribute(tag, 'name') ?? '');
+  const rgb = color && [1, 3, 5].map((i) => String(Number((parseInt(color.slice(i, i + 2), 16) / 255).toPrecision(6))));
+  const renamed = (value: string) =>
+    value === asset || value.startsWith(asset + '_') ? name + value.slice(asset.length) : value;
+  const element = (tag: string) => {
+    let next =
+      name === asset
+        ? tag
+        : tag.replace(/(\s)(name|body1|body2)="([^"]*)"/g, (_, space, key, value) => `${space}${key}="${renamed(value)}"`);
+    if (!rgb || !/^<geom\b/.test(next)) return next;
+    const type = attribute(next, 'type') ?? 'sphere',
+      material = attribute(next, 'material');
+    if (type === 'mesh' || attribute(next, 'mesh') !== undefined || (material !== undefined && textured.has(material)))
+      return next;
+    const alpha = attribute(next, 'rgba')?.trim().split(/\s+/)[3] ?? '1',
+      rgba = ` rgba="${rgb.join(' ')} ${alpha}"`;
+    next = next.replace(/\srgba="[^"]*"/, '');
+    return next.replace(/\s*(\/?)>$/, (_, closed) => `${rgba}${closed ? ' /' : ''}>`);
+  };
+  return xml
+    .replace(assetSection, (section) => (includeAssets ? section : ''))
+    .replace(bodySection, (section) => section.replace(/<[A-Za-z][^<>]*>/g, element));
+}
+// What tells one scene's objects from another's: each object's name, asset and color, in order.
+const sceneSignature = (objects: readonly SceneObjectRef[]) =>
+  canonical(objects.map(({ name, asset = name, color }) => [name, asset, color ?? null]));
 // The MuJoCo WebAssembly build. It integrates an episode unless a run selects another engine. Then it stays the
 // episode's model: it holds the same scene and follows the measured state, so the executors, a teacher and the view
 // read the robot and the objects where the other engine put them.
@@ -183,19 +235,22 @@ export class Physics implements Dynamics {
     // The fixed part of the installation's own scene, which a scene that names none stands on.
     readonly base: SceneGround,
     ground: SceneGround,
-    entries: Entry[],
+    objects: SceneRef[],
     // Where the package's parts are in MuJoCo's file system.
     private readonly parts: string,
     gloveGrip?: GloveGrip,
     private readonly source?: PartsSource
   ) {
     this.backend = { id: defaultBackend, engine: 'mujoco', version: mj.mj_versionString(), device: 'cpu' };
-    this.bind(model, ground, entries, gloveGrip);
+    this.bind(model, ground, objects, gloveGrip);
   }
-  // Takes over a model that holds the given ground and catalog objects, in model order, after checking it
-  // against the manifest. The previous model and its state are released.
-  private bind(model: MjModel, ground: SceneGround, entries: Entry[], gloveGrip?: GloveGrip) {
+  // Takes over a model that holds the given ground and objects, in model order, after checking it against the
+  // manifest. Each object is an instance of its asset: it has that catalog object's entry under its own name, in its
+  // own color where it has one, and the model names its elements after it. The previous model and its state are
+  // released.
+  private bind(model: MjModel, ground: SceneGround, refs: SceneRef[], gloveGrip?: GloveGrip) {
     const { mj, spec } = this;
+    const entries = refs.map((ref): Entry => instanceEntry(spec.objects.find((o) => o.name === ref.asset)!, ref));
     const obj = mj.mjtObj;
     const id = (type: number, name: string) => {
       const index = mj.mj_name2id(model, type, name);
@@ -224,7 +279,9 @@ export class Physics implements Dynamics {
     });
     const geomsOf = (body: number) =>
       Array.from({ length: model.ngeom }, (_, g) => g).filter((g) => model.geom_bodyid[g] === body);
-    const objects = entries.map(({ name, massKg, linearDampingPerS, angularSpeedLimitRadS: turnLimit, marker, fixed, joints = [], affordances = {}, sites: named = [], seam: glued, blade: edge }): SceneBody => {
+    const objects = entries.map(({ name, massKg, linearDampingPerS, angularSpeedLimitRadS: turnLimit, marker, fixed, joints = [], affordances = {}, sites: named = [], seam: glued, blade: edge }, index): SceneBody => {
+      const { asset, color } = refs[index],
+        instance = { name, asset, ...(color !== undefined && { color }) };
       const body = id(obj.mjOBJ_BODY.value, name),
         free = model.body_jntadr[body];
       const geoms = geomsOf(body);
@@ -288,7 +345,7 @@ export class Physics implements Dynamics {
         const mocap = model.body_mocapid[body];
         if (mocap < 0 || model.body_jntnum[body] !== 0 || (marker && geoms.some((g) => model.geom_contype[g] !== 0)))
           throw new Error(`Expected a mocap body${marker ? ' that touches nothing' : ''}: ${name}`);
-        return { name, body, geoms, parts, affordances: declared, sites, ...cutting, mocap, marker: !!marker };
+        return { ...instance, body, geoms, parts, affordances: declared, sites, ...cutting, mocap, marker: !!marker };
       }
       if (model.body_jntnum[body] !== 1 || model.jnt_type[free] !== mj.mjtJoint.mjJNT_FREE.value)
         throw new Error(`Expected a free body: ${name}`);
@@ -297,7 +354,7 @@ export class Physics implements Dynamics {
       if (linearDampingPerS)
         for (let k = 0; k < 3; k++) model.dof_damping[model.jnt_dofadr[free] + k] = linearDampingPerS * massKg;
       return {
-        name,
+        ...instance,
         body,
         geoms,
         parts,
@@ -447,10 +504,11 @@ export class Physics implements Dynamics {
       throw error;
     }
   }
-  // Ensures each named object's MJCF and meshes are unpacked into MuJoCo's file system, fetching per-object `.bin`
-  // files in parallel when running asynchronously (such as in the browser worker).
-  async ensureObjects(names: string[]) {
-    const missing = [...new Set(names)].filter((name) => {
+  // Ensures the MJCF and meshes of each object's asset are unpacked into MuJoCo's file system, once per catalog
+  // object however many instances a scene places, fetching per-object `.bin` files in parallel when running
+  // asynchronously (such as in the browser worker).
+  async ensureObjects(objects: readonly (string | SceneObjectRef)[]) {
+    const missing = [...new Set(sceneRefs(objects).map((ref) => ref.asset))].filter((name) => {
       if (!this.spec.objects.some((o) => o.name === name)) return false;
       return !this.mj.FS.analyzePath(`${this.parts}/objects/${name}.xml`, false).exists;
     });
@@ -488,9 +546,19 @@ export class Physics implements Dynamics {
       Physics.writeParts(this.mj, this.parts, files, true);
     }
   }
-  private static compile(mj: MainModule, root: string, ground: string, names: string[]) {
+  // Compiles the scene of the ground and the objects, in order. A catalog object under its own name and in its own
+  // color is included as its library wrote it. Any other instance gets a document of its own beside it, and only the
+  // first instance of a catalog object brings the object's meshes, textures and materials.
+  private static compile(mj: MainModule, root: string, ground: string, objects: SceneRef[]) {
     const path = root + '/scene.xml';
-    mj.FS.writeFile(path, sceneDocument(ground, names));
+    const files = objects.map(({ name, asset, color }, i) => {
+      const includeAssets = objects.findIndex((o) => o.asset === asset) === i;
+      if (name === asset && includeAssets && color === undefined) return asset;
+      const source = new TextDecoder().decode(mj.FS.readFile(`${root}/objects/${asset}.xml`));
+      mj.FS.writeFile(`${root}/objects/${instanceFile(name)}.xml`, instanceDocument(source, asset, name, includeAssets, color));
+      return instanceFile(name);
+    });
+    mj.FS.writeFile(path, sceneDocument(ground, files));
     const vfs = new mj.MjVFS();
     try {
       return mj.MjModel.from_xml_path(path, vfs);
@@ -522,27 +590,37 @@ export class Physics implements Dynamics {
       vfs.delete();
     }
   }
-  // Holds the ground and the named catalog objects, in this order, for the next reset, with the hands' grip where it
-  // is not the package's. A change of scene or grip compiles it, which replaces the model and its state, so readers
-  // from an earlier `trackBody` or `limb` must not run after it. Independent states share a compiled model, so a grip
-  // is never changed on one that stands.
-  scene(ground = this.base, names: string[] = [], gloveGrip?: GloveGrip) {
-    const entries = names.map((name) => this.spec.objects.find((o) => o.name === name));
-    if (entries.some((entry, i) => !entry || names.indexOf(names[i]) !== i))
+  // Holds the ground and the given objects, in this order, for the next reset, with the hands' grip where it is not
+  // the package's. An object is a catalog object by its name, or an instance of one: its own name in the scene, the
+  // catalog object as its `asset`, and a `color` where it draws in its own. A scene names each object once and may
+  // hold any number of instances of one catalog object. A change of scene or grip compiles it, which replaces the
+  // model and its state, so readers from an earlier `trackBody` or `limb` must not run after it. Independent states
+  // share a compiled model, so a grip is never changed on one that stands.
+  scene(ground = this.base, objects: readonly (string | SceneObjectRef)[] = [], gloveGrip?: GloveGrip) {
+    const refs = sceneRefs(objects);
+    if (
+      refs.some(
+        ({ name, asset, color }, i) =>
+          !objectName.test(name) ||
+          !this.spec.objects.some((o) => o.name === asset) ||
+          refs.findIndex((ref) => ref.name === name) !== i ||
+          (color !== undefined && !objectColor.test(color))
+      )
+    )
       throw new Error('Unknown or repeated workcell object');
     const bodies = groundDocument(ground);
     if (
       bodies === this.groundText &&
-      names.join(' ') === this.objects.map((o) => o.name).join(' ') &&
+      sceneSignature(refs) === sceneSignature(this.objects) &&
       canonical(gloveGrip) === canonical(this.gloveGrip)
     ) {
       this.ground = ground;
       return;
     }
-    this.ensureObjectsSync(names);
-    const model = Physics.compile(this.mj, this.parts, bodies, names);
+    this.ensureObjectsSync([...new Set(refs.map((ref) => ref.asset))]);
+    const model = Physics.compile(this.mj, this.parts, bodies, refs);
     try {
-      this.bind(model, ground, entries as Entry[], gloveGrip);
+      this.bind(model, ground, refs, gloveGrip);
     } catch (error) {
       model.delete();
       throw error;
@@ -560,7 +638,7 @@ export class Physics implements Dynamics {
         spec,
         this.base,
         this.ground,
-        this.objects.map(({ name }) => spec.objects.find((o) => o.name === name)!),
+        sceneRefs(this.objects.map(({ name, asset, color }) => ({ name, asset, color }))),
         this.parts,
         this.gloveGrip,
         this.source

@@ -69,13 +69,107 @@ GROUND = "ground.xml"
 
 
 def scene_document(objects):
-    """The MJCF of a scene: the robot, the scene's fixed part, then each named object, in order."""
+    """The MJCF of a scene: the robot, the scene's fixed part, then each object's document, in order. A catalog
+    object's document has the object's name, an instance's the name `instance_file` gives it."""
     return (
         '<mujoco model="workcell"><include file="robot.xml"/>'
         + f'<include file="{GROUND}"/>'
         + "".join(f'<include file="objects/{name}.xml"/>' for name in objects)
         + "</mujoco>"
     )
+
+
+OBJECT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+OBJECT_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+ASSET_SECTION = re.compile(r"<asset(?:\s[^<>]*)?(?:/>|>[\s\S]*?</asset>)")
+BODY_SECTION = re.compile(r"<(worldbody|equality)(?:\s[^<>]*)?>[\s\S]*?</\1>")
+ELEMENT = re.compile(r"<[A-Za-z][^<>]*>")
+NAMED = re.compile(r'(\s)(name|body1|body2)="([^"]*)"')
+
+
+def instance_file(name):
+    """The document of an instance beside the catalog's, under a name no catalog object can have."""
+    return f"__inst_{name}"
+
+
+def attribute(tag, key):
+    found = re.search(rf'\s{key}="([^"]*)"', tag)
+    return found.group(1) if found else None
+
+
+def instance_document(xml, asset, name, include_assets, color=None):
+    """The MJCF of one instance of a catalog object, from the object's own document as scripts/prepare_workcell.py
+    writes it, as src/physics/mujoco.ts writes it for the host's own world.
+
+    The first instance of an object in a scene keeps the document's meshes, textures and materials, and the others
+    leave them out and share them. The bodies, joints, geoms and constraints take the instance's name where they have
+    the object's: an element named after the object, or after the object and an underscore. The meshes and materials a
+    geom draws keep their names. With a color, the untextured primitive geoms draw in it and keep their opacity.
+    """
+    textured = {
+        attribute(tag, "name") or ""
+        for section in ASSET_SECTION.findall(xml)
+        for tag in re.findall(r"<material\b[^<>]*>", section)
+        if attribute(tag, "texture") is not None
+    }
+    rgb = [f"{int(color[i : i + 2], 16) / 255:.6g}" for i in (1, 3, 5)] if color else None
+
+    def renamed(value):
+        return name + value[len(asset) :] if value == asset or value.startswith(asset + "_") else value
+
+    def element(match):
+        tag = match.group(0)
+        if name != asset:
+            tag = NAMED.sub(lambda m: f'{m.group(1)}{m.group(2)}="{renamed(m.group(3))}"', tag)
+        if rgb is None or not re.match(r"<geom\b", tag):
+            return tag
+        kind, material = attribute(tag, "type") or "sphere", attribute(tag, "material")
+        if kind == "mesh" or attribute(tag, "mesh") is not None or material in textured:
+            return tag
+        stated = (attribute(tag, "rgba") or "").split()
+        rgba = f' rgba="{" ".join(rgb)} {stated[3] if len(stated) > 3 else "1"}"'
+        tag = re.sub(r'\srgba="[^"]*"', "", tag, count=1)
+        return re.sub(r"\s*(/?)>$", lambda m: f"{rgba}{' /' if m.group(1) else ''}>", tag)
+
+    kept = ASSET_SECTION.sub(lambda m: m.group(0) if include_assets else "", xml)
+    return BODY_SECTION.sub(lambda m: ELEMENT.sub(element, m.group(0)), kept)
+
+
+def scene_refs(objects):
+    """The objects of a scene as the host names them: a catalog object by its name, or an instance with its own name,
+    the catalog object as its asset, and its color where it has one."""
+    refs = []
+    for item in objects:
+        ref = {"name": item} if isinstance(item, str) else item
+        if not isinstance(ref, dict) or not isinstance(ref.get("name"), str):
+            raise ValueError("Unknown or repeated workcell object")
+        name, color = ref["name"], ref.get("color")
+        asset = ref.get("asset") or name
+        if (
+            not OBJECT_NAME.fullmatch(name)
+            or not isinstance(asset, str)
+            or name in [r["name"] for r in refs]
+            or (color is not None and not (isinstance(color, str) and OBJECT_COLOR.fullmatch(color)))
+        ):
+            raise ValueError("Unknown or repeated workcell object")
+        refs.append({"name": name, "asset": asset, "color": color})
+    return refs
+
+
+def instance_entry(entry, ref):
+    """A catalog entry as one instance of it stands in a scene: under the instance's name, in the instance's color
+    where it states one, with the affordance geoms named after the instance, as the scene's model names them."""
+    asset, name = entry["name"], ref["name"]
+    if name == asset and ref.get("color") is None:
+        return entry
+
+    def renamed(geom):
+        return name + geom[len(asset) :] if geom == asset or geom.startswith(asset + "_") else geom
+
+    instance = {**entry, "name": name, "color": ref.get("color") or entry["color"]}
+    if "affordances" in entry:
+        instance["affordances"] = {k: [renamed(g) for g in geoms] for k, geoms in entry["affordances"].items()}
+    return instance
 
 
 def dot(a, b):
@@ -107,6 +201,7 @@ class Engine:
         self.model = None
         self.signature = None
         self.entries = []
+        self.refs = []
         self.declared = []
         self.placed = []
 
@@ -135,32 +230,47 @@ class Engine:
                 target.write_bytes(content)
                 self.written_paths.add(rel)
 
-    def scene(self, ground, names):
-        """Holds the scene's fixed part, the bodies the host wrote for it, and the named catalog objects for the next
-        reset."""
+    def scene(self, ground, objects):
+        """Holds the scene's fixed part, the bodies the host wrote for it, and the given objects for the next reset:
+        catalog objects by name, or instances of them, each with its own name, its asset and its color."""
+        refs = scene_refs(objects)
         entries = []
-        for name in names:
-            entry = next((o for o in self.spec["objects"] if o["name"] == name), None)
-            if entry is None or name in [e["name"] for e in entries]:
+        for ref in refs:
+            entry = next((o for o in self.spec["objects"] if o["name"] == ref["asset"]), None)
+            if entry is None:
                 raise ValueError("Unknown or repeated workcell object")
-            entries.append(entry)
+            entries.append(instance_entry(entry, ref))
         if not isinstance(ground, str):
             raise ValueError("Expected the scene's ground as text")
-        signature = (ground, tuple(names))
+        signature = (ground, tuple((ref["name"], ref["asset"], ref["color"]) for ref in refs))
         if signature == self.signature:
             return
-        self.ensure_objects(names)
+        # Each catalog object is unpacked once, however many instances the scene places.
+        self.ensure_objects(list(dict.fromkeys(ref["asset"] for ref in refs)))
         self.signature = self.model = None
-        self.entries = entries
+        self.entries, self.refs = entries, refs
         (self.root / GROUND).write_text(f'<mujoco model="ground">{ground}</mujoco>')
         self.compose()
         self.signature = signature
 
     def scene_file(self):
-        """The MJCF of the scene the host named, beside the package's parts."""
+        """The MJCF of the scene the host named, beside the package's parts. A catalog object under its own name and
+        in its own color is included as its library wrote it. Any other instance gets a document of its own beside
+        it, and only the first instance of a catalog object brings the object's meshes, textures and materials."""
         path = self.root / "scene.xml"
-        names = [e["name"] for e in self.entries]
-        path.write_text(scene_document(names))
+        files, seen = [], set()
+        for ref in self.refs:
+            name, asset, color = ref["name"], ref["asset"], ref["color"]
+            include_assets = asset not in seen
+            seen.add(asset)
+            if name == asset and include_assets and color is None:
+                files.append(asset)
+                continue
+            source = (self.root / f"objects/{asset}.xml").read_text()
+            target = self.root / f"objects/{instance_file(name)}.xml"
+            target.write_text(instance_document(source, asset, name, include_assets, color))
+            files.append(instance_file(name))
+        path.write_text(scene_document(files))
         return path
 
     def bind(self, model, lookup, geoms):

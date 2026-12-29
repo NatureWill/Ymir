@@ -1,7 +1,16 @@
 import { closeSync, constants, mkdtempSync, openSync, readSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { hostBackends, startPose, type Backend, type Dynamics, type HostBackend, type Start } from '../physics/backend';
+import {
+  hostBackends,
+  sceneRefs,
+  startPose,
+  type Backend,
+  type Dynamics,
+  type HostBackend,
+  type SceneObjectRef,
+  type Start,
+} from '../physics/backend';
 import { InputError, type Workcell } from '../sim/contract';
 import type { Measurement } from '../sim/measurement';
 import { groundDocument, type SceneGround } from '../sim/scene';
@@ -127,9 +136,10 @@ export class Sidecar implements Dynamics {
     if (!this.state || !this.measured) throw new Error('Reset the physics engine first');
     return { state: this.state, measured: this.measured };
   }
-  scene(ground: SceneGround, names: string[]) {
-    // The engine compiles the ground as the host's world does, from the same text.
-    this.call({ op: 'scene', ground: groundDocument(ground), objects: names });
+  scene(ground: SceneGround, objects: readonly (string | SceneObjectRef)[]) {
+    // The engine compiles the ground as the host's world does, from the same text, and each object as an instance of
+    // its asset, under its own name and in its own color.
+    this.call({ op: 'scene', ground: groundDocument(ground), objects: sceneRefs(objects) });
     this.state = this.measured = this.controls = undefined;
   }
   reset(placements: Start[], controls?: Float64Array) {

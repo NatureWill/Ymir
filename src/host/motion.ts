@@ -16,7 +16,7 @@ export function motionOf(world: Physics, source: Recording) {
     dt = sampleStride / hz,
     seconds = (tick: number) => round(tick / hz, 3);
   const names = source.spec.scene.objects.map((o) => o.name);
-  world.scene(source.spec.scene.ground, names);
+  world.scene(source.spec.scene.ground, source.spec.scene.objects);
   // A sample's time step is the stride, but for the last sample of an episode that ends between two.
   const steps = samples.slice(1).map((sample, i) => (sample.tick - samples[i].tick) / hz);
   const rates = (values: number[][]) => values.slice(1).map((row, i) => row.map((v, j) => (v - values[i][j]) / steps[i]));

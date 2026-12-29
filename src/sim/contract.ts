@@ -282,9 +282,19 @@ export interface Command {
   tick: number;
   targets: Record<string, number>;
 }
+// The names a catalog, a scene and a model give their objects, and the colors a scene gives them.
+export const objectName = /^[a-z][a-z0-9_]{0,31}$/;
+export const objectColor = /^#[0-9a-fA-F]{6}$/;
 // A catalog object where a scene or an episode places it.
 export interface Placement {
+  // The object's name in the scene, which no other object of the scene has. Rules, `jitterWith`, episode poses,
+  // contacts and recordings name the object by it.
   name: string;
+  // The catalog object this one is an instance of, where that is not its name: a scene places several instances of
+  // one catalog object, each under a name of its own. A resolved scene omits it where it equals the name.
+  asset?: string;
+  // The color the instance's untextured primitive shapes draw in, in place of the catalog's: #rrggbb.
+  color?: string;
   positionM: Vec3;
   yawRad?: number;
   // A turn about the world x axis before the yaw. Only a task that tips an object over sets it.
@@ -306,6 +316,36 @@ export interface Placement {
 }
 // Where one object starts in one episode, and where its moving parts start, in place of the scene's.
 export type Pose = Pick<Placement, 'positionM' | 'yawRad' | 'pitchRad' | 'rollRad' | 'joints'>;
+// The catalog object a scene's object is an instance of: its asset, or its own name where it states none.
+export function assetOf(obj: { name: string; asset?: string }): string {
+  return obj.asset ?? obj.name;
+}
+// The catalog entry of a scene's object, or nothing where the workcell has no such object.
+export function catalogEntry(spec: Pick<Workcell, 'objects'>, obj: { name: string; asset?: string }) {
+  const asset = assetOf(obj);
+  return spec.objects.find((o) => o.name === asset);
+}
+// A catalog entry as one instance of it stands in a scene: under the instance's name, in the instance's color where
+// it states one, with the affordance geoms named after the instance, as the scene's model names them. An instance
+// that is the catalog object itself keeps the entry.
+export function instanceEntry(
+  entry: Workcell['objects'][number],
+  { name, color }: { name: string; color?: string }
+): Workcell['objects'][number] {
+  if (name === entry.name && color === undefined) return entry;
+  const renamed = (geom: string) =>
+    geom === entry.name || geom.startsWith(entry.name + '_') ? name + geom.slice(entry.name.length) : geom;
+  return {
+    ...entry,
+    name,
+    color: color ?? entry.color,
+    ...(entry.affordances && {
+      affordances: Object.fromEntries(
+        Object.entries(entry.affordances).map(([affordance, geoms]) => [affordance, geoms.map(renamed)])
+      ),
+    }),
+  };
+}
 export class InputError extends Error {
   constructor(
     public readonly field: string,

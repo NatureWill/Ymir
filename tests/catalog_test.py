@@ -1152,6 +1152,23 @@ class MeshFiles(unittest.TestCase):
                 )
             )
             self.assertEqual(prepare_workcell.task_object_names([task]), ["beta", "blue_block", "gamma"])
+            # An instance of a catalog object under a name of its own references its asset, once.
+            instances = root / "instances.json"
+            instances.write_text(
+                json.dumps(
+                    {
+                        "id": "instances",
+                        "scene": {
+                            "objects": [
+                                {"name": "beta"},
+                                {"name": "beta_2", "asset": "beta"},
+                                {"name": "cube", "asset": "alpha", "color": "#00ff80"},
+                            ]
+                        },
+                    }
+                )
+            )
+            self.assertEqual(prepare_workcell.task_object_names([instances]), ["alpha", "beta"])
 
             out = root / "out"
             cache = root / "cache"

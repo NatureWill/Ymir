@@ -386,7 +386,8 @@ async function handle(id: number, req: Request) {
       }
       replayWorld = next;
     }
-    await (replay ? replayWorld! : liveWorld).ensureObjects(task.scene.objects.map((o) => o.name));
+    // Each object's catalog asset, once however many instances of it the scene places.
+    await (replay ? replayWorld! : liveWorld).ensureObjects(task.scene.objects);
     show(
       id,
       reset(

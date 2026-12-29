@@ -22,6 +22,21 @@ export const hostBackends = ['mujoco-native'] as const;
 export type HostBackend = (typeof hostBackends)[number];
 
 export type Start = Pick<Placement, 'name' | 'positionM' | 'yawRad' | 'pitchRad' | 'rollRad' | 'joints'>;
+// An object a scene holds: its name in the scene, the catalog object it is an instance of where that is not its
+// name, and the color it draws its untextured primitive shapes in where that is not the catalog's.
+export interface SceneObjectRef {
+  name: string;
+  asset?: string;
+  color?: string;
+}
+// The objects of a scene as an engine composes them, from their names or from the objects themselves: each with its
+// asset stated, and nothing but its name, asset and color.
+export function sceneRefs(objects: readonly (string | SceneObjectRef)[]): (SceneObjectRef & { asset: string })[] {
+  return objects.map((object) => {
+    const { name, asset = name, color } = typeof object === 'string' ? { name: object } : object;
+    return { name, asset, ...(color !== undefined && { color }) };
+  });
+}
 // Position, then w, x, y, z orientation of an object's frame at its start: the yaw quaternion, times the roll
 // quaternion about x when the task tips the object over, with the pitch quaternion about y between the two when the
 // task leans it. Every backend places an object at these numbers.
@@ -48,8 +63,9 @@ export function startPose({
 // model through the local MuJoCo world instead, which follows this engine's state when another engine integrates.
 export interface Dynamics {
   readonly backend: Backend;
-  // Holds the scene's fixed part and the named catalog objects, in this order, for the next reset.
-  scene(ground: SceneGround, names: string[]): void;
+  // Holds the scene's fixed part and the given objects, in this order, for the next reset: catalog objects by name,
+  // or instances of them, each under a name of its own.
+  scene(ground: SceneGround, objects: readonly (string | SceneObjectRef)[]): void;
   // Places the declared objects and starts the joints at home. `controls` holds one initial command per actuator.
   reset(placements: Start[], controls?: Float64Array): void;
   // Applies one command per actuator, in actuator order, to the next step.

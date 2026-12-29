@@ -104,11 +104,11 @@ export class Episode {
     this.gloveGrip = options.gloveGrip;
     if (dynamics !== world) checkGripEngine(this.gloveGrip, dynamics.backend.id);
     this.capture = capture;
-    const { ground, objects } = spec.scene,
-      names = objects.map((o) => o.name);
-    // The controllers below read the model of the episode's scene.
-    world.scene(ground, names, this.gloveGrip);
-    if (dynamics !== world) dynamics.scene(ground, names);
+    const { ground, objects } = spec.scene;
+    // The controllers below read the model of the episode's scene: each object under its own name, an instance of
+    // the catalog object it names as its asset.
+    world.scene(ground, objects, this.gloveGrip);
+    if (dynamics !== world) dynamics.scene(ground, objects);
     if (capture && policy.id === 'natura-1')
       this.measurements = new DataView(new ArrayBuffer((this.horizonTicks + 1) * world.spec.joints.length * 8));
     this.initial = objects.map((o) => o.positionM);

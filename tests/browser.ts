@@ -843,6 +843,116 @@ await inWorkbench(async (page) => {
   assert.equal(bare.head, dressed.head, 'Housing leaked into the sensor capture');
   await Bun.write(join(out, 'hardware-workcell.png'), Buffer.from(bare.front.split(',')[1], 'base64'));
 });
+// The Scene Builder places one more instance of a catalog object at each click of its card and at each drop of it on
+// the stage. The card counts the instances on the table, the list tells them apart, and every view draws them.
+const instances = await inWorkbench(async (page) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const count = () => page.evaluate(() => window.ymir!.state().sample.objectPoses.length);
+  const holds = (n: number) => page.waitForFunction((n) => window.ymir!.state().sample.objectPoses.length === n, n);
+  // The share of a view's pixels that are the red of the block.
+  const red = (mode: 'head' | 'orbit') =>
+    page.evaluate(async (mode) => {
+      const image = new Image();
+      image.src = window.ymir!.capture(mode).png;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      let found = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 110 && data[i + 1] < 90 && data[i + 2] < 90 && data[i] > 2 * data[i + 1]) found++;
+      return found / (data.length / 4);
+    }, mode);
+  await page.locator('#scene-builder-open').click();
+  await page.locator('#scene-builder-pane').waitFor();
+  await page.locator('#sb-clear').click();
+  await holds(0);
+  assert.equal(await page.locator('#sb-placed-count').innerText(), '0');
+  const bare = await red('head');
+  const card = page.locator('#sb-grid .sb-card[data-object="red_block"]'),
+    badge = card.locator('.sb-card-count'),
+    label = await card.locator('.sb-card-name').innerText(),
+    listed = () => page.locator('#sb-placed-list .sb-placed-select').allInnerTexts();
+  assert(await badge.isHidden());
+  assert.equal(await card.getAttribute('data-placed'), 'false');
+  await card.click();
+  await holds(1);
+  assert(await badge.isVisible());
+  assert.equal(await badge.innerText(), '×1');
+  // One instance of an asset has the asset's label.
+  assert.deepEqual(await listed(), [label]);
+  assert.equal(await page.locator('#sb-sel-name').innerText(), label);
+  const one = await red('head');
+  assert(one > bare + 0.001, 'The block is missing from the head view');
+  // A second click places a second instance, and selects it. It does not select the first.
+  await card.click();
+  await holds(2);
+  assert.equal(await badge.innerText(), '×2');
+  assert.equal(await badge.getAttribute('data-count'), '2');
+  assert.equal(await card.getAttribute('data-placed'), 'true');
+  assert.deepEqual(await listed(), [`${label} #1`, `${label} #2`]);
+  assert.equal(await page.locator('#sb-sel-name').innerText(), `${label} #2`);
+  assert.equal(await page.locator('#sb-placed-count').innerText(), '2');
+  assert.deepEqual(
+    await page.locator('#sb-placed-list [data-select-obj]').evaluateAll((chips) => chips.map((c) => (c as HTMLElement).dataset.selectObj)),
+    ['red_block', 'red_block_2']
+  );
+  // The other cards count nothing.
+  assert(await page.locator('#sb-grid .sb-card[data-object="blue_block"] .sb-card-count').isHidden());
+  // Both stand on the table, apart, and both are drawn.
+  const poses = await page.evaluate(() => window.ymir!.state().sample.objectPoses);
+  assert(Math.hypot(poses[0][0] - poses[1][0], poses[0][1] - poses[1][1]) > 0.05);
+  for (const pose of poses) assert(Math.abs(pose[2] - 0.5255) < 2e-3);
+  const two = await red('head');
+  assert(two > bare + 1.5 * (one - bare), `The second instance is missing from the head view: ${one} then ${two}`);
+  assert((await red('orbit')) > 0);
+  await Bun.write(
+    join(out, 'scene-builder-instances.png'),
+    Buffer.from((await page.evaluate(() => window.ymir!.capture('head').png)).split(',')[1], 'base64')
+  );
+  // A card dropped on the stage places one more, whatever the table holds of it.
+  await page.evaluate(() => {
+    const transfer = new DataTransfer(),
+      stage = document.getElementById('stage')!,
+      box = stage.getBoundingClientRect(),
+      at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+    document
+      .querySelector('#sb-grid .sb-card[data-object="red_block"]')!
+      .dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
+    stage.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer, ...at }));
+    stage.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer, ...at }));
+  });
+  await holds(3);
+  assert.equal(await badge.innerText(), '×3');
+  assert.deepEqual(await listed(), [`${label} #1`, `${label} #2`, `${label} #3`]);
+  // Removing the first leaves the others their names, and the next click takes the free one.
+  await page.locator('#sb-placed-list [data-remove-obj="red_block"]').click();
+  await holds(2);
+  assert.equal(await badge.innerText(), '×2');
+  assert.deepEqual(await listed(), [`${label} #1`, `${label} #2`]);
+  await page.locator('#sb-grid .sb-card[data-object="blue_block"]').click();
+  await holds(3);
+  await card.click();
+  await holds(4);
+  assert.equal(await count(), 4);
+  assert(await page.locator('#message').isHidden());
+  // The scene the workbench runs names each instance and its asset, and its recording keeps them.
+  await page.evaluate(() => window.ymir!.step(120));
+  const recording = await page.evaluate(() => window.ymir!.recording(undefined, { partial: true }));
+  const placed = recording.spec.scene.objects.map((o) => [o.name, o.asset ?? null]);
+  assert.deepEqual(placed, [
+    ['red_block_2', 'red_block'],
+    ['red_block_3', 'red_block'],
+    ['blue_block', null],
+    ['red_block', null],
+  ]);
+  assert(recording.samples.at(-1)!.objectPoses.every((pose) => Math.abs(pose[2] - 0.525) < 2e-3));
+  assert.deepEqual(errors, []);
+  return { placed, redShare: { bare, one, two } };
+});
 // The push task without its actions: the robot holds still and the block stays.
 const failedPath = join(root, 'examples/push.json');
 const negative = await cli(['run', failedPath, '--record', join(out, 'failure.json')]);
@@ -859,6 +969,7 @@ const report = {
   operatorIndependentHead: true,
   stationReplayGeometry: true,
   extension: extended,
+  sceneBuilderInstances: instances,
   gloveGrip: gripped.gloveGrip,
 };
 await Bun.write(join(out, 'acceptance.json'), JSON.stringify(report, null, 2) + '\n');

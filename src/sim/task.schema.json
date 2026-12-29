@@ -288,7 +288,7 @@
     "name": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,31}$",
-      "description": "A workcell object, as `sim inspect` lists them."
+      "description": "An object of the scene by its name there: a workcell object, as `sim inspect` lists them, or the name the scene gives an instance of one."
     },
     "pose": {
       "type": "object",
@@ -339,7 +339,19 @@
       ],
       "properties": {
         "name": {
-          "$ref": "#/definitions/name"
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "The object's name in the scene, which no other object of the scene has: a workcell object, as `sim inspect` lists them, or with `asset` a name of the instance's own. Rules, jitterWith, episode poses, contacts and recordings name the object by it."
+        },
+        "asset": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "The workcell object this object is an instance of, as `sim inspect` lists them, where that is not its name. A scene places several instances of one workcell object by giving each a name of its own, and they share the object's shapes, meshes and textures. A resolved scene omits it where it equals the name."
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "The color this instance's untextured primitive shapes draw in, as #rrggbb, in place of the workcell object's. Meshes and textured shapes keep their look."
         },
         "positionM": {
           "type": "array",

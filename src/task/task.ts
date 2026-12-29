@@ -1,5 +1,6 @@
 import { Ajv, type ValidateFunction } from 'ajv';
 import {
+  assetOf,
   checkCommands,
   checkedHorizon,
   horizonRange,
@@ -103,18 +104,38 @@ export const loadBuiltin: SceneLoader = (name) =>
 export const robotOf = (workcell: Pick<Workcell, 'id'>) => workcell.id.split('@')[0];
 export const seedsOf = (task: Pick<Task, 'episodes'>) =>
   Array.isArray(task.episodes) ? task.episodes.map((e) => e.seed) : task.episodes.seeds;
-// The catalog entries of a scene's objects, in order, after checking each object and the start of its moving parts.
+// The catalog entries of a scene's objects by their names in the scene, after checking each object and the start of
+// its moving parts, and the workcell's objects by their catalog names. An object is the catalog object of its name,
+// or an instance of the one it names as its asset.
 function declaredObjects(scene: Scene, workcell: Workcell) {
-  const catalog = new Map(workcell.objects.map((o) => [o.name, o]));
+  const catalog = new Map(workcell.objects.map((o) => [o.name, o])),
+    entries = new Map<string, Workcell['objects'][number]>(),
+    // The bodies of the objects' moving parts in the scene's model, which are named after the object and the part.
+    partBodies = new Map<string, string>();
   scene.objects.forEach((object, i) => {
-    const entry = catalog.get(object.name),
+    const entry = catalog.get(assetOf(object)),
       field = `/scene/objects/${i}`;
-    if (!entry) throw new InputError(field + '/name', 'Unknown object. The workcell lists its objects');
-    if (scene.objects.findIndex((o) => o.name === object.name) !== i)
-      throw new InputError(field + '/name', 'A scene places each object once');
+    if (!entry)
+      throw new InputError(
+        field + (object.asset === undefined ? '/name' : '/asset'),
+        'Unknown object. The workcell lists its objects'
+      );
+    if (entries.has(object.name))
+      throw new InputError(
+        field + '/name',
+        'A scene names each object once. Give another instance of a workcell object its own name, and the object as its asset'
+      );
+    entries.set(object.name, entry);
+    for (const joint of entry.joints ?? []) partBodies.set(`${object.name}_${joint.name}`, object.name);
     checkJoints(object.joints, entry, field);
   });
-  return catalog;
+  const clash = scene.objects.findIndex((o) => partBodies.has(o.name));
+  if (clash >= 0)
+    throw new InputError(
+      `/scene/objects/${clash}/name`,
+      `The model names a moving part of ${partBodies.get(scene.objects[clash].name)} so. Choose another name`
+    );
+  return { catalog, entries };
 }
 // The start positions of an object's moving parts, each a joint of the object within its range, and at zero where a
 // seam holds the part.
@@ -145,7 +166,7 @@ export function resolveTask(value: unknown, workcell: Workcell, load: SceneLoade
     if (!found) throw new InputError('/scene', `Unknown scene ${input.scene}`);
     scene = resolveScene(found.scene, found.load);
   } else scene = resolveScene(input.scene, load);
-  const catalog = declaredObjects(scene, workcell),
+  const { catalog, entries: declared } = declaredObjects(scene, workcell),
     entries = Array.isArray(input.episodes) ? input.episodes : undefined,
     seeds = seedsOf(input);
   if (new Set(seeds).size !== seeds.length) throw new InputError('/episodes', 'Give the episodes distinct seeds');
@@ -153,10 +174,10 @@ export function resolveTask(value: unknown, workcell: Workcell, load: SceneLoade
   for (const [k, entry] of (entries ?? [{} as EpisodeEntry]).entries()) {
     const field = entries ? `/episodes/${k}` : '/episodes',
       posed = (name: string) => entry.poses?.[name];
-    const unknown = Object.keys(entry.poses ?? {}).find((name) => !catalog.has(name) || !scene.objects.some((o) => o.name === name));
+    const unknown = Object.keys(entry.poses ?? {}).find((name) => !declared.has(name));
     if (unknown) throw new InputError(`${field}/poses/${unknown}`, 'Name an object the scene places');
     for (const [name, pose] of Object.entries(entry.poses ?? {}))
-      checkJoints(pose.joints, catalog.get(name)!, `${field}/poses/${name}`);
+      checkJoints(pose.joints, declared.get(name)!, `${field}/poses/${name}`);
     const missing = scene.objects.findIndex((o) => !posed(o.name) && !o.positionM);
     if (missing >= 0)
       throw new InputError(`/scene/objects/${missing}`, 'Give positionM, or a pose in every episode');
@@ -178,8 +199,9 @@ export function resolveTask(value: unknown, workcell: Workcell, load: SceneLoade
     if (plan.paperTrials && plan.paperTrials.length !== seeds.length)
       throw new InputError('/provenance/paperTrials', 'Give one trial per episode, in their order');
   }
-  const names = scene.objects.map((o) => o.name),
-    success = input.success && resolveGoal(input.success, names, workcell);
+  // A goal names the scene's objects, each an instance of its catalog object.
+  const placed = scene.objects,
+    success = input.success && resolveGoal(input.success, placed, workcell);
   // An episode's goal fields stand in place of the task's. Each episode's whole goal is checked as the task's is.
   const episodes = entries?.map((entry, k) => {
     if (entry.success === undefined) return entry;
@@ -188,7 +210,7 @@ export function resolveTask(value: unknown, workcell: Workcell, load: SceneLoade
       throw new InputError(`/episodes/${k}/success/type`, "An episode keeps the task's rule and states its own values");
     const problem = validGoal(goal);
     if (problem) throw new InputError(`/episodes/${k}/success${problem.instancePath}`, problem.message || 'Invalid goal');
-    return { ...entry, success: resolveGoal(goal, names, workcell, `/episodes/${k}/success`) };
+    return { ...entry, success: resolveGoal(goal, placed, workcell, `/episodes/${k}/success`) };
   });
   return { ...input, horizonTicks, scene, ...(success && { success }), ...(episodes && { episodes }) };
 }

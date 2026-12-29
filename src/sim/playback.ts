@@ -24,7 +24,7 @@ export class Playback {
     const { scene } = source.spec;
     this.horizonTicks = source.spec.horizonTicks;
     // The scene and the start place what the recording does not move: the table, fixed objects and markers.
-    world.scene(scene.ground, scene.objects.map((o) => o.name), source.gloveGrip);
+    world.scene(scene.ground, scene.objects, source.gloveGrip);
     world.reset(scene.objects);
     this.command = world.spec.joints.map((j) => j.home);
     this.slots = new Map(world.spec.joints.map((j, i) => [j.name, i]));

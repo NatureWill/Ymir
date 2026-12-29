@@ -5,6 +5,8 @@ import { examples } from '../../examples';
 import { readTrace } from '../policy/natura-1/recording';
 import { Natura1Failure, type Natura1InferenceMode } from '../policy/natura-1/run';
 import {
+  assetOf,
+  catalogEntry,
   fingerprint,
   humanTeacherPolicy,
   InputError,
@@ -69,7 +71,7 @@ const help = {
   commands: {
     schema: 'JSON Schema for a task, with the scenes, the success rules and the actions a run takes',
     scene:
-      'scene list | scene inspect NAME|FILE.json | scene validate FILE.json [--station NAME] | scene build [--place NAME@X,Y[,YAW_DEG] ...] [--inside ITEM:CONTAINER ...] [--objects A,B,...] [--prompt TEXT] [--from FILE.json] [--id ID] [--task-prompt TEXT] [--model NAME] [--base-url URL] [--key-file FILE] [--station NAME] [--out NEW.json] | scene check FILE.json [FILE.json ...] [--station NAME] [--seeds FROM-TO] [--ticks N]: list, inspect, validate, build (deterministically or with the configured VLM scene composer), or check scenes',
+      'scene list | scene inspect NAME|FILE.json | scene validate FILE.json [--station NAME] | scene build [--place NAME@X,Y[,YAW_DEG] ...] [--inside ITEM:CONTAINER ...] [--objects A,B,...] [--prompt TEXT] [--from FILE.json] [--id ID] [--task-prompt TEXT] [--model NAME] [--base-url URL] [--key-file FILE] [--station NAME] [--out NEW.json] | scene check FILE.json [FILE.json ...] [--station NAME] [--seeds FROM-TO] [--ticks N]: list, inspect, validate, build (deterministically or with the configured VLM scene composer), or check scenes. A catalog NAME given again in --place or --objects places one more instance of it, named NAME_2, NAME_3, ...',
     object:
       'object list [--station NAME] [--category all|container|articulated|fixed|props] [--search QUERY] | object check [NAME ...] [--station NAME] [--tolerance METERS]: lists catalog objects with dimensions and traits, or compares what each object draws with what it collides with',
     rule: 'rule list | rule schema TYPE: the success rules, each with whether it is built in, or the JSON Schema of one rule\'s goal',
@@ -655,7 +657,7 @@ async function main() {
       sceneObjects = extractSandboxObjects(resolvedTask, chosenSeed).map((o) => ({
         name: o.name,
         positionM: o.positionM,
-        isContainer: Boolean(spec!.objects.find((e) => e.name === o.name)?.interiorM),
+        isContainer: Boolean(catalogEntry(spec!, o)?.interiorM),
       }));
     }
 
@@ -771,7 +773,9 @@ async function main() {
         clampXYToTable,
         extractSandboxObjects,
         findFreeSpot,
+        instanceCounts,
         moveSandboxObject,
+        nextInstanceName,
         placeInsideContainer,
         restingZ,
         validateSandboxObjects,
@@ -800,6 +804,8 @@ async function main() {
               .filter((o): o is typeof o & { positionM: Vec3 } => Array.isArray(o.positionM))
               .map((o) => ({
                 name: o.name,
+                ...(o.asset !== undefined && { asset: o.asset }),
+                ...(o.color !== undefined && { color: o.color }),
                 positionM: o.positionM,
                 yawRad: o.yawRad ?? 0,
                 ...(o.rollRad !== undefined && { rollRad: o.rollRad }),
@@ -880,6 +886,9 @@ async function main() {
         id = id ?? composed.task.id;
       } else {
         const { tableTopM } = tableOf(ground);
+        // The first --place of a name the scene holds moves that object. Any other --place of a catalog object adds
+        // an instance of it, so the same NAME given twice places two: NAME and NAME_2.
+        const settled = new Set<string>();
         for (const rawPlace of values.place ?? []) {
           const at = rawPlace.indexOf('@');
           if (at <= 0) throw new InputError('/place', `Expected NAME@X,Y[,YAW_DEG], got "${rawPlace}"`);
@@ -888,22 +897,34 @@ async function main() {
           if (nums.length < 2 || nums.length > 3 || nums.some((n) => !Number.isFinite(n))) {
             throw new InputError('/place', `Expected numeric X,Y[,YAW_DEG] in "${rawPlace}"`);
           }
-          const entry = spec.objects.find((o) => o.name === name);
+          const held = settled.has(name) ? undefined : objects.find((o) => o.name === name);
+          const entry = held ? catalogEntry(spec, held) : spec.objects.find((o) => o.name === name);
           if (!entry) throw new InputError('/place', `Unknown catalog object "${name}"`);
           const yawRad = nums.length === 3 ? (nums[2] * Math.PI) / 180 : undefined;
-          const moved = moveSandboxObject(objects, name, [nums[0], nums[1]], spec, ground, { yawRad, detachFromGroup: true });
+          const moved = held && moveSandboxObject(objects, name, [nums[0], nums[1]], spec, ground, { yawRad, detachFromGroup: true });
           if (moved) {
             objects = moved.objects;
+            settled.add(name);
             continue;
           }
+          const instance = nextInstanceName(entry.name, objects);
           const [cx, cy] = clampXYToTable(entry, nums[0], nums[1], ground, yawRad);
           const z = restingZ(entry, tableTopM, yawRad);
-          objects.push({ name, positionM: [cx, cy, z], yawRad: yawRad ?? 0 });
+          objects.push({
+            name: instance,
+            ...(instance !== entry.name && { asset: entry.name }),
+            positionM: [cx, cy, z],
+            yawRad: yawRad ?? 0,
+          });
+          settled.add(instance);
         }
+        // --objects asks for as many instances of a catalog object as it names it, counting those the scene holds.
+        const asked = new Map<string, number>();
         for (const name of selectedAssets) {
-          if (objects.some((o) => o.name === name)) continue;
+          asked.set(name, (asked.get(name) ?? 0) + 1);
+          if ((instanceCounts(objects).get(name) ?? 0) >= asked.get(name)!) continue;
           const entry = spec.objects.find((o) => o.name === name)!;
-          const spot = findFreeSpot(entry, objects, spec, ground);
+          const spot = findFreeSpot(entry, objects, spec, ground, undefined, 0, { name: nextInstanceName(name, objects) });
           if (!spot) throw new InputError('/objects', `Could not find free space on table for "${name}"`);
           objects.push(spot);
         }
@@ -973,8 +994,8 @@ async function main() {
     // A scene is checked as a task that only sets it: every object is the station's, and those the scene places start
     // apart on the surface. Objects it leaves to the episodes are checked with the task that poses them.
     const spec = await localManifest(values.station);
-    const unknown = scene.objects.find((o) => !spec.objects.some((entry) => entry.name === o.name));
-    if (unknown) throw new InputError('/scene/objects', `Unknown object ${unknown.name}. The workcell lists its objects`);
+    const unknown = scene.objects.find((o) => !catalogEntry(spec, o));
+    if (unknown) throw new InputError('/scene/objects', `Unknown object ${assetOf(unknown)}. The workcell lists its objects`);
     if (scene.objects.every((o) => o.positionM))
       resolveTask({ schemaVersion: 1, id: 'scene', robot: robotOf(spec), scene, episodes: { seeds: [0] } }, spec, load);
     return { valid: true, station: spec.station.id, sceneSha256: await fingerprint(scene), scene };
