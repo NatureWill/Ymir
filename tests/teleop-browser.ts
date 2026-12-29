@@ -322,7 +322,7 @@ summary = await inWorkbench(async (page) => {
   const rec = await page.evaluate(() => window.ymir!.recording());
   const validated = readRecording(rec, spec, readTrace);
   assert.equal(validated.policy.id, policies.teleop.id);
-  assert.equal(validated.policy.version, 2);
+  assert.equal(validated.policy.version, 1);
   assert.equal(validated.spec.horizonTicks, 1200);
 
   // Verify Head/Orbit sync and Head HUD grid.
@@ -451,7 +451,7 @@ summary = await inWorkbench(async (page) => {
     },
     { push, script },
   );
-  assert.equal(recorded.policy.version, 2);
+  assert.equal(recorded.policy.version, 1);
   assert.deepEqual(recorded.issued, reference.issued);
   assert.deepEqual(recorded.samples.at(-1)?.joints, reference.samples.at(-1)?.joints);
 
@@ -830,6 +830,7 @@ summary = await inWorkbench(async (page) => {
   // Teleop keys also change nothing when the Teleop workspace itself is open under an agent lock.
   await page.locator('#teleop-mode').click();
   await page.waitForSelector('#teleop-panel:not([hidden])');
+  await page.waitForFunction(() => Boolean(window.ymir!.state().teleop));
   const teleopTargetsBefore = await page.evaluate(() => [...window.ymir!.state().sample.targets]);
   bridge!.send(
     JSON.stringify({

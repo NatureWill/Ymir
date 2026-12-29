@@ -72,7 +72,14 @@ export async function build(directory = dist) {
       !Object.hasOwn(installation.stations, manifest.station?.id)
     )
       continue;
-    const stored = readWorkcell(withLibraries(manifest, [libraries[installation.library]]), installation);
+    let stored;
+    try {
+      stored = readWorkcell(withLibraries(manifest, [libraries[installation.library]]), installation);
+    } catch (error) {
+      // A package another version of the contract prepared, which this one cannot replay. The active one must read.
+      if (manifest.packageSha256 === spec.packageSha256) throw error;
+      continue;
+    }
     assets.push([from, 'workcell/' + path]);
     if (packages.has(stored.packageSha256)) continue;
     packages.add(stored.packageSha256);
