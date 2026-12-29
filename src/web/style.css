@@ -568,10 +568,6 @@ main:not(:has(> .sidebar:not([hidden]))) .task-picker {
   background: #eef2f6;
   color: #4b5563;
 }
-.tpk-badge.teacher {
-  background: #e6f6ee;
-  color: var(--pass);
-}
 .tpk-badge.imported {
   background: #fef3c7;
   color: #b45309;

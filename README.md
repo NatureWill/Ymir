@@ -56,7 +56,7 @@ bun run sim run examples/stack-three.json --policy teacher --teacher-style human
 
 ### Stop on Success
 
-In Workbench **Run Settings**, **Stop on success** is on by default. It ends a scored evaluation as soon as the rule passes, even while a teacher is moving. The browser remembers your choice. Export and replay use the actual run length.
+In Workbench **Run Settings**, **Stop on success** is on by default. It ends a scored evaluation as soon as the rule passes. The browser remembers your choice. Export and replay use the actual run length.
 
 For full episodes in `sim run` and `sim batch`, Natura-1 stops on success by default. Other policies run to the time limit. Use `--end-after-success 0` to stop immediately or supply a delay in simulation seconds. A CLI teacher also finishes its movement before stopping. Use `--end-after-success off` to disable this behavior. Omit the option for partial runs with `--ticks`.
 
@@ -132,7 +132,7 @@ bun run sim batch examples/natura-1-push.json --policy natura-1 --model natura-1
 
 ## Live Teleoperation, Scene Builder & External MCP Agents
 
-Start the Workbench server to use interactive **Evaluate**, **Teleop** (`Live` & `Stage` 6-DOF gizmo + `ymir-ir@1` compiler), **Scene Builder** (3D drag-and-rotate object placement, VLM one-sentence scene composition, and first-frame visual prompt rewriting), and **Agent** workspaces:
+Start the Workbench server to use interactive **Evaluate**, **Teleop** (`Live` & `Stage` 6-DOF gizmo + `ymir-ir@1` compiler), **Scene Builder** (3D drag-and-rotate object placement, VLM one-sentence scene composition, and first-frame visual prompt rewriting), and **Agent** workspaces. The Workbench lists the stacking examples (`stack-blocks`, `stack-three-blocks`, and `stack-blocks-in-order`) and opens any other task JSON from a file. **Evaluate** runs a task with Natura-1, or with joint targets under the Inspector's **Script debug**. Scripted teachers run from the CLI (`--policy teacher`), and **Replay** plays their recordings:
 
 ```sh
 bun run sim serve

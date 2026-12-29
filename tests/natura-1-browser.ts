@@ -337,7 +337,12 @@ try {
       if (new URL(ws.url()).pathname !== '/agent/bridge') requests.push(ws.url());
     });
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.locator('#policy [data-value="natura-1"]').click();
+    // The workbench opens with the station's model policy, and offers no teacher beside it.
+    await page.locator('#natura-1-settings').waitFor();
+    assert.deepEqual(
+      await page.locator('#policy button').evaluateAll((o) => o.map((x) => (x as HTMLElement).dataset.value)),
+      ['natura-1']
+    );
     const model = page.locator('#model');
     await model.locator('option[value="gone"]').waitFor({ state: 'attached' });
     assert.deepEqual(
@@ -352,8 +357,8 @@ try {
     // Listing and choosing never open a model route.
     assert.equal(upgrades, before);
     assert(!(await page.content()).includes(token));
-    assert.equal(await page.locator('#tasks [aria-current="true"]').getAttribute('data-task'), 'push-block');
-    assert.equal(await page.locator('#time-limit').inputValue(), '1.5');
+    assert.equal(await page.locator('#tasks [aria-current="true"]').getAttribute('data-task'), 'stack-blocks');
+    assert.equal(await page.locator('#time-limit').inputValue(), '30');
     await model.selectOption('fixture');
     // Drag in an authored task with a shorter horizon while Natura-1 is selected.
     const drop = (input: unknown) =>
@@ -490,7 +495,7 @@ try {
     assert.equal(requests.length, 3);
     await drop(earlyTask);
     await page.waitForFunction((id) => window.ymir!.state().result.task === id, earlyTask.id);
-    await page.locator('#policy [data-value="natura-1"]').click();
+    await page.locator('#natura-1-settings').waitFor();
     await model.selectOption('fixture');
     await page.locator('#play').click();
     await page.waitForFunction(() => !(document.querySelector('#export') as HTMLButtonElement).disabled);

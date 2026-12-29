@@ -648,6 +648,11 @@ summary = await inWorkbench(async (page) => {
     poseBeforeDrag,
   );
   await page.locator('#sb-back').click();
+  // An evaluation under way keeps agents out. Script debug runs one without the model policy's gateway.
+  await page.locator('#inspect').click();
+  await page.locator('#script-debug').check();
+  await page.locator('#apply:enabled').waitFor();
+  await page.keyboard.press('Escape');
   await page.evaluate(() => window.ymir!.step(1));
   assert.equal((await call('observe')).text, 'workbench_busy: an evaluation is in progress');
   await page.locator('#reset').click();
