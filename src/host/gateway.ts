@@ -2,8 +2,9 @@ import type { ServerWebSocket } from 'bun';
 import { mkdir, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { dial, SocketExchange } from '../policy/natura-1/transport';
-import { maxWireBytes, modelRoute } from '../policy/natura-1/wire';
+import { brandLabel, remotePolicyBrand } from '../policy/remote-policy/registry';
+import { dial, SocketExchange } from '../policy/remote-policy/transport';
+import { maxWireBytes, modelRoute } from '../policy/remote-policy/wire';
 import { isObject } from '../sim/contract';
 
 export async function readKey(path: string) {
@@ -21,11 +22,20 @@ export interface GatewayConfig {
   origin: string;
   keyFile: string;
 }
-// The evaluator's gateway and key path, kept outside the checkout. The key itself stays in its own file.
+// The evaluator's gateway and key path, kept outside the checkout in the file the brand names. The key itself stays
+// in its own file.
 export function configFile() {
-  return resolve(Bun.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'ymir', 'natura-1.json');
+  return resolve(Bun.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'ymir', remotePolicyBrand().configFile);
 }
+// The gateway the environment states, in the two variables the brand names, or else the saved one.
 export async function savedGateway(): Promise<GatewayConfig | undefined> {
+  const { envOriginVar, envKeyFileVar } = remotePolicyBrand();
+  const origin = Bun.env[envOriginVar],
+    keyFile = Bun.env[envKeyFileVar];
+  if (origin || keyFile) {
+    if (!origin || !keyFile) throw new Error(`Set both ${envOriginVar} and ${envKeyFileVar}, or neither`);
+    return { origin: gatewayOrigin(origin), keyFile: resolve(keyFile) };
+  }
   const file = Bun.file(configFile());
   if (!(await file.exists())) return;
   const value: unknown = await file.json().catch(() => undefined);
@@ -128,13 +138,14 @@ export const relay = {
           client.close(1003, 'Invalid upstream frame');
         else if (client.sendBinary(data) === 0) client.close(1011, 'Relay send failed');
       };
-      remote.onerror = () => client.close(1011, 'Natura-1 connection failed');
-      remote.onclose = ({ code }) => client.close(code === 1000 ? 1000 : 1011, 'Natura-1 disconnected');
+      remote.onerror = () => client.close(1011, `${brandLabel()} connection failed`);
+      remote.onclose = ({ code }) => client.close(code === 1000 ? 1000 : 1011, `${brandLabel()} disconnected`);
     } catch (error) {
       if (client.data.abort.signal.aborted) return;
-      const message = error instanceof Error ? error.message.slice(0, 100) : 'Natura-1 handshake failed';
+      const message = error instanceof Error ? error.message.slice(0, 100) : `${brandLabel()} handshake failed`;
       // 4401, 4403, 4404 … carry the gateway's handshake refusal to the page.
-      const status = /^Natura-1 handshake HTTP (\d{3})$/.exec(message)?.[1];
+      const refusal = `${brandLabel()} handshake HTTP `;
+      const status = message.startsWith(refusal) ? /^\d{3}$/.exec(message.slice(refusal.length))?.[0] : undefined;
       client.close(status ? 4000 + Number(status) : 1011, message);
     }
   },
@@ -142,9 +153,9 @@ export const relay = {
     const remote = client.data.remote;
     if (typeof bytes === 'string' || !bytes.byteLength)
       return client.close(1003, 'Binary MessagePack required');
-    if (remote?.readyState !== WebSocket.OPEN) return client.close(1002, 'Wait for Natura-1 metadata');
+    if (remote?.readyState !== WebSocket.OPEN) return client.close(1002, `Wait for ${brandLabel()} metadata`);
     if (remote.bufferedAmount + bytes.byteLength > maxWireBytes)
-      return client.close(1013, 'Natura-1 is backlogged');
+      return client.close(1013, `${brandLabel()} is backlogged`);
     remote.send(new Uint8Array(bytes));
   },
   close(client: ServerWebSocket<Peer>) {

@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { groundOf, installation, localManifest, localPhysics, workcellDir } from '../src/host/local';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import {
   environmentOf,
   policies,
   readStationManifest,
   readWorkcell,
   recordedManifestPaths,
+  stationPolicy,
   ticksFromSeconds,
   type Command,
   type Workcell,
@@ -81,7 +82,7 @@ test('a package records its friction impedance', async () => {
   expect(spec.solver.impratio).toBe(100);
   expect(world.model.opt.impratio).toBe(100);
   for (const impratio of [undefined, 0, -1, Number.NaN, '100'])
-    expect(() => readWorkcell({ ...spec, solver: { ...spec.solver, impratio } }, installation)).toThrow('/workcell');
+    expect(() => readWorkcell({ ...spec, solver: { ...spec.solver, impratio } }, installation())).toThrow('/workcell');
   // The compiled model must carry what the manifest records.
   const parts = await Bun.file(resolve(workcellDir, spec.partsFile)).bytes();
   await expect(
@@ -97,15 +98,15 @@ test('a package records its friction impedance', async () => {
 
 test('replay retains its recorded installation when a station is reconfigured', async () => {
   const recorded = { ...spec, station: { ...spec.station!, mountHeightM: 0.42 } };
-  expect(recordedManifestPaths({ workcell: recorded }, installation)).toEqual({
+  expect(recordedManifestPaths({ workcell: recorded }, installation())).toEqual({
     manifest: `manifests/${spec.packageSha256}/nominal.json`,
     libraries: [`libraries/${spec.libraries[0].packageSha256}.json`],
   });
-  expect(() => readStationManifest({ nominal: recorded }, 'nominal', installation, {})).toThrow(
+  expect(() => readStationManifest({ nominal: recorded }, 'nominal', installation(), {})).toThrow(
     'Installation configuration changed'
   );
   expect(() =>
-    recordedManifestPaths({ workcell: { ...spec, station: { ...spec.station, id: '../nominal' } } }, installation)
+    recordedManifestPaths({ workcell: { ...spec, station: { ...spec.station, id: '../nominal' } } }, installation())
   ).toThrow();
 });
 
@@ -601,7 +602,7 @@ test('hand targets pass through the stream tracker and replay from the admitted 
 
 test('a Natura-1 hold keeps the last targets and the next block continues at its end', () => {
   const task = resolveTask(pushInput, spec),
-    episode = openEpisode(world, task, 42, { capture: true, policy: policies.natura1, horizonTicks: 200 });
+    episode = openEpisode(world, task, 42, { capture: true, policy: stationPolicy(spec), horizonTicks: 200 });
   const target = { tick: 129, targets: { left_joint1: spec.joints[0].home + 0.01 } };
   episode.append([], 129);
   expect(() => episode.advance(130)).toThrow('confirmed action block');

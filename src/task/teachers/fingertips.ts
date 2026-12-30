@@ -3,7 +3,7 @@ import { DIGITS } from './grip';
 import { add, clamp, cross, dot, scale, sub, type Limb } from './limb';
 import type { Stage } from './script';
 
-// The position gain of the hand's joints in the robot description, in newton meters per radian.
+// The position gain of the hand's joints in the robot description, in N·m per radian.
 const STIFFNESS = 2;
 
 // Finger postures from fingertip positions and forces, both given in the hand's working frame. The kinematics are the
@@ -52,7 +52,7 @@ export function fingertips(stage: Stage, limb: Limb) {
       });
       return hand;
     },
-    // What the joints of a digit add to a posture for its tip to push with a force, in newtons. Each joint is a
+    // What the joints of a digit add to a posture for its tip to push with a force, in N. Each joint is a
     // spring, so its command leads the touch by the torque the force asks of it, and the digit stays where it is.
     lead(hand: number[], forces: Vec3[]) {
       const more = hand.map(() => 0);

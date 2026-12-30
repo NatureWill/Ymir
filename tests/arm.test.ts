@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { installation, localManifest, localPhysics } from '../src/host/local';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { readWorkcell, type Command, type Workcell } from '../src/sim/contract';
 import { openEpisode, replayEpisode } from '../src/task/open';
 import { resolveTask, type Actions } from '../src/task/task';
@@ -164,16 +164,16 @@ test('the end-effector angular speed limit slows a fast wrist motion', async () 
 
 test('the workcell keeps the arm admission envelope inside the travel and around home', () => {
   const copy = () => structuredClone(spec);
-  expect(readWorkcell(copy(), installation)).toEqual(spec);
+  expect(readWorkcell(copy(), installation())).toEqual(spec);
   const { armTracker, ...missing } = copy();
-  expect(() => readWorkcell(missing, installation)).toThrow('/workcell');
+  expect(() => readWorkcell(missing, installation())).toThrow('/workcell');
   const wide = copy();
   wide.armTracker.admission.upperRad[3] = 3;
-  expect(() => readWorkcell(wide, installation)).toThrow('/workcell');
+  expect(() => readWorkcell(wide, installation())).toThrow('/workcell');
   const short = copy();
   short.armTracker.jerkRadS3 = short.armTracker.jerkRadS3.slice(1);
-  expect(() => readWorkcell(short, installation)).toThrow('/workcell');
+  expect(() => readWorkcell(short, installation())).toThrow('/workcell');
   const tight = copy();
   tight.armTracker.admission.coupled[0].upperBoundRad = -0.01;
-  expect(() => readWorkcell(tight, installation)).toThrow('/workcell');
+  expect(() => readWorkcell(tight, installation())).toThrow('/workcell');
 });

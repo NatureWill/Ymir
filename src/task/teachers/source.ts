@@ -9,6 +9,7 @@ import {
   type Workcell,
 } from '../../sim/contract';
 import type { Physics } from '../../physics/mujoco';
+import { remotePolicyBrand } from '../../policy/remote-policy/registry';
 import type { LimbPose } from '../../sim/measurement';
 import { primaryObject, type Goal } from '../../sim/rules';
 import type { EpisodeSpec } from '../../sim/spec';
@@ -61,7 +62,7 @@ export function readTeacherStyle(option: string | undefined, environment: string
 // The controller of the episode's task's teacher. A task without a teacher is refused.
 export function teacherFor(goal: Goal, world: Physics, episode: EpisodeSpec, teacherStyle: TeacherStyle = 'baseline'): ActionSource {
   const own = taskTeachers.get(episode.task);
-  if (!own) throw new InputError('/policy', 'This task has no teacher. Hold still, play actions or choose natura-1');
+  if (!own) throw new InputError('/policy', `This task has no teacher. Hold still, play actions or choose ${remotePolicyBrand().id}`);
   const names = episode.scene.objects.map((o) => o.name);
   // A grasping teacher steers the wrist and reads where a few bodies of the hand stand.
   const limbOf = (bodies: string[]) => (side: 'left' | 'right') => {

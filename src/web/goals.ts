@@ -1,3 +1,4 @@
+import { workbenchFeatures } from './features';
 import { assetOf, isObject, type Workcell } from '../sim/contract';
 import type { Result } from '../sim/recording';
 import { rules, type Goal } from '../sim/rules';
@@ -13,7 +14,8 @@ export function wording(
   spec: () => Workcell,
   asset: (name: string) => string | undefined = () => undefined
 ) {
-  const t = (key: Key) => locale()[key];
+  // A string names the model policy as `{policy}`, which reads as the label the workbench is configured with.
+  const t = (key: Key) => locale()[key].replaceAll('{policy}', workbenchFeatures().policyLabel);
   // The display name of an object: the locale's for its name, or else that of the catalog object it is an instance
   // of, or else the name itself.
   function objectName(name: string): string {

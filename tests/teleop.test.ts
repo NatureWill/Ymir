@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { agentAction } from '../src/agent/teleop-action';
 import { localManifest, localPhysics, root } from '../src/host/local';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { policies, type Workcell } from '../src/sim/contract';
 import { compareRecording, readRecording } from '../src/sim/recording';
 import { openEpisode, replayEpisode } from '../src/task/open';

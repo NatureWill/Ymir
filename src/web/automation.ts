@@ -1,7 +1,7 @@
-import type { EpisodeHost } from '../policy/natura-1/run';
+import type { EpisodeHost } from '../policy/remote-policy/run';
 import type { Command, TeacherStyle, Vec3 } from '../sim/contract';
 import type { EndAfterSuccessOptions } from '../sim/episode';
-import type { Natura1Trace, Recording } from '../sim/recording';
+import type { RemotePolicyTrace, Recording } from '../sim/recording';
 import type { ManipulationIR } from '../ir/schema';
 import type { ManipulationIntent } from '../task/teleop';
 import type { CompiledPreviewReply, Frame, Session } from './protocol';
@@ -10,11 +10,12 @@ import type { ViewMode, WorkcellView } from './view';
 
 // The page publishes this on window.ymir once the workbench is ready. The CLI drives it through Chromium.
 export interface WorkbenchAPI {
-  // Without a policy the robot plays the joint actions, or holds still.
+  // Without a policy the robot plays the joint actions, or holds still. The remote policy goes by any id its brand
+  // accepts.
   load: (
     input: unknown,
     seed?: number,
-    policy?: 'teacher' | 'natura-1' | 'teleop',
+    policy?: 'teacher' | 'teleop' | (string & {}),
     horizonTicks?: number,
     actions?: { commands: Command[] },
     teacherStyle?: TeacherStyle,
@@ -27,7 +28,7 @@ export interface WorkbenchAPI {
   step: (ticks: number) => Promise<Frame['sample']>;
   state: () => Frame;
   host: EpisodeHost;
-  recording: (trace?: Natura1Trace, options?: { partial?: boolean; asActions?: boolean }) => Promise<Recording>;
+  recording: (trace?: RemotePolicyTrace, options?: { partial?: boolean; asActions?: boolean }) => Promise<Recording>;
   orbitCapture: WorkcellView['orbitCapture'];
   renderPosesPng: WorkcellView['renderPosesPng'];
   capture: (

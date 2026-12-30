@@ -9,6 +9,7 @@ import {
   type ToolDefinition,
 } from '@mariozechner/pi-coding-agent';
 import { Type } from '@sinclair/typebox';
+import { brandLabel } from '../policy/remote-policy/registry';
 import {
   isStallEligible,
   isVerifierStatus,
@@ -23,7 +24,7 @@ import {
   type TemporalFrameSample,
   type VerifierStatus,
   type VerifierVerdict,
-} from '../policy/natura-1/orchestrator';
+} from '../policy/remote-policy/orchestrator';
 import {
   applyServiceTierToPayload,
   buildOpenAIProviderModel,
@@ -39,7 +40,7 @@ export interface OrchestratorSceneObject {
   isContainer?: boolean;
 }
 
-export interface Natura1OrchestratorEnv {
+export interface RemotePolicyOrchestratorEnv {
   originalTask: string;
   taskName: string;
   seed: number;
@@ -62,8 +63,8 @@ export interface Natura1OrchestratorEnv {
   }): Promise<SubtaskExecutionOutcome>;
 }
 
-export interface RunPiNatura1OrchestratorOptions {
-  env: Natura1OrchestratorEnv;
+export interface RunPiRemotePolicyOrchestratorOptions {
+  env: RemotePolicyOrchestratorEnv;
   baseUrl: string;
   modelId: string;
   apiKey?: string;
@@ -79,7 +80,7 @@ export interface RunPiNatura1OrchestratorOptions {
   onSnapshot?: (snapshot: OrchestratorSnapshot) => void;
 }
 
-export interface PiNatura1OrchestratorReport {
+export interface PiRemotePolicyOrchestratorReport {
   snapshot: OrchestratorSnapshot;
   model: string;
   reasoning: AgentReasoningLevel;
@@ -96,9 +97,9 @@ export interface PiNatura1OrchestratorReport {
   usage: OrchestratorUsage;
 }
 
-const PLANNER_STYLE_RULES: Record<OrchestratorInstructionStyle, string> = {
+const plannerStyleRules = (): Record<OrchestratorInstructionStyle, string> => ({
   concise: [
-    'INSTRUCTION FORMAT (Concise Imperative — optimal for Natura-1):',
+    `INSTRUCTION FORMAT (Concise Imperative — optimal for ${brandLabel()}):`,
     '- Write `instruction` as ONE crisp imperative English sentence (12 to 35 words) matching tabletop manipulation training captions, e.g.:',
     '  "Pick up the yellow pear and place it inside the red enamel bowl on the right, then release it."',
     '  "Pull the top drawer of the white cabinet on the left open by its dark handle."',
@@ -113,16 +114,16 @@ const PLANNER_STYLE_RULES: Record<OrchestratorInstructionStyle, string> = {
     'INSTRUCTION FORMAT (Dense Action Paragraph):',
     '- Write `instruction` as ONE single-line present-tense English action paragraph (50 to 110 words) naming the operating hand(s), approach, grasp, transport, placement, release, and withdrawal for this ONE atomic subtask.',
   ].join('\n'),
-};
+});
 
 export function buildPlannerSystemPrompt(style: OrchestratorInstructionStyle): string {
   return [
-    'You are the Ymir High-Level Vision Planner orchestrating a bimanual dexterous robot driven by the Natura-1 physical foundation model policy.',
+    `You are the Ymir High-Level Vision Planner orchestrating a bimanual dexterous robot driven by the ${brandLabel()} physical foundation model policy.`,
     'You observe post-settle head-camera images and execute atomic manipulation subtasks one at a time until `original_task` is completely satisfied.',
     '',
     'CONTEXT AND AUTHORITY',
     '- `original_task` is the sole source of human goals and constraints (objects, destinations, order, counts, hands, and prohibitions).',
-    '- Each `run_natura1_subtask` call executes Natura-1 continuously while an independent multi-frame Verifier monitors progress and stops early on subtask completion, failure, incident, or stall.',
+    `- Each \`run_policy_subtask\` call executes ${brandLabel()} continuously while an independent multi-frame Verifier monitors progress and stops early on subtask completion, failure, incident, or stall.`,
     '- Always inspect the NEW post-subtask head-camera image independently. Verifier summaries are helpful hints but visible current state is ground truth.',
     '',
     'ROBOT BODY IS NOT A TASK OBJECT',
@@ -135,16 +136,16 @@ export function buildPlannerSystemPrompt(style: OrchestratorInstructionStyle): s
     '- Add a preparatory subtask ONLY when a lid, closed drawer, or physical obstacle visibly blocks the target.',
     '',
     'ATOMIC SUBTASK SCOPE',
-    '- Execute ONE coherent atomic manipulation per `run_natura1_subtask` call:',
+    '- Execute ONE coherent atomic manipulation per `run_policy_subtask` call:',
     '  * Pick-and-place of ONE object into/onto ONE destination is ONE subtask (include pickup, placement, AND release together; do not split pickup from placement unless `original_task` asks only to lift/hold).',
     '  * Opening one lid/drawer or pressing one button/pump is ONE subtask.',
-    '  * For multi-object or chained tasks (e.g. "first press X, then turn Y" or "put all fruits into the bowl"), handle ONLY ONE object or stage per `run_natura1_subtask` call, then inspect the resulting frame before calling the next.',
+    '  * For multi-object or chained tasks (e.g. "first press X, then turn Y" or "put all fruits into the bowl"), handle ONLY ONE object or stage per `run_policy_subtask` call, then inspect the resulting frame before calling the next.',
     '- On `failed`, `stalled`, or `incident`, issue a clean corrective subtask adapted to the new visible scene (for example, re-grasping a dropped item, clearing a snag, or switching to the nearer hand if unassigned).',
     '',
-    PLANNER_STYLE_RULES[style],
+    plannerStyleRules()[style],
     '',
     'TOOLS',
-    '- Call `run_natura1_subtask` to run the next atomic Natura-1 manipulation.',
+    `- Call \`run_policy_subtask\` to run the next atomic ${brandLabel()} manipulation.`,
     '- Call `complete_task` immediately once all goals in `original_task` are visibly achieved.',
     '- Call `wait_operator` only if the goal is genuinely impossible (e.g., required object fell off the table out of reach).',
     '- Call `inspect_scene` only if you need a fresh camera frame or catalog object list without moving.',
@@ -203,9 +204,9 @@ function tryParseFallbackVerdict(text: string): {
   }
 }
 
-export async function runPiNatura1Orchestrator(
-  opts: RunPiNatura1OrchestratorOptions
-): Promise<PiNatura1OrchestratorReport> {
+export async function runPiRemotePolicyOrchestrator(
+  opts: RunPiRemotePolicyOrchestratorOptions
+): Promise<PiRemotePolicyOrchestratorReport> {
   const { env } = opts;
   const modelId = opts.modelId.trim() || 'default';
   const reasoning: AgentReasoningLevel = opts.reasoning ?? 'high';
@@ -470,17 +471,17 @@ export async function runPiNatura1Orchestrator(
       },
     },
     {
-      name: 'run_natura1_subtask',
-      label: 'Run Natura-1 Subtask',
+      name: 'run_policy_subtask',
+      label: `Run ${brandLabel()} Subtask`,
       description:
-        'Execute ONE atomic manipulation subtask continuously with the Natura-1 policy while the multi-frame Verifier monitors completion, failure, incident, or stall.',
+        `Execute ONE atomic manipulation subtask continuously with the ${brandLabel()} policy while the multi-frame Verifier monitors completion, failure, incident, or stall.`,
       parameters: Type.Object({
         reason: Type.String({
           description: 'Concise visual progress check and rationale for choosing this subtask (<= 40 words).',
         }),
         instruction: Type.String({
           description:
-            'Single-line English conditioning prompt for Natura-1 describing ONE atomic subtask on ONE target object.',
+            `Single-line English conditioning prompt for ${brandLabel()} describing ONE atomic subtask on ONE target object.`,
         }),
         expected_outcome: Type.String({
           description: 'Observable terminal state when this single subtask succeeds.',
@@ -683,7 +684,7 @@ export async function runPiNatura1Orchestrator(
         const content: ToolContent[] = [
           {
             type: 'text',
-            text: `${JSON.stringify(receiptSummary)}\nAttached is the settled post-subtask head-camera frame. Inspect it independently against original_task, then call run_natura1_subtask for the next unfinished step or complete_task if all goals are visibly satisfied.`,
+            text: `${JSON.stringify(receiptSummary)}\nAttached is the settled post-subtask head-camera frame. Inspect it independently against original_task, then call run_policy_subtask for the next unfinished step or complete_task if all goals are visibly satisfied.`,
           },
         ];
         if (outcome.settledHeadJpeg) {
@@ -816,7 +817,7 @@ export async function runPiNatura1Orchestrator(
       `horizon_sim_s: ${(env.horizonTicks / env.physicsHz).toFixed(1)}s (current t=${(initialState.tick / env.physicsHz).toFixed(1)}s)`,
       `scene_objects:\n${objectLines}`,
       '',
-      'Inspect the attached initial head-camera frame. If original_task is already visibly satisfied, call complete_task; otherwise call run_natura1_subtask for the first atomic manipulation.',
+      'Inspect the attached initial head-camera frame. If original_task is already visibly satisfied, call complete_task; otherwise call run_policy_subtask for the first atomic manipulation.',
     ].join('\n');
 
     await piSession.prompt(openingText, {
@@ -834,7 +835,7 @@ export async function runPiNatura1Orchestrator(
         emit('completed');
       } else if (!checkSt.done && snapshot.timeline.length < maxSubtasks) {
         await piSession.prompt(
-          'You stopped without calling a tool. Call `run_natura1_subtask` for the next atomic manipulation, `complete_task` if all goals in original_task are visibly complete, or `wait_operator` if blocked.'
+          'You stopped without calling a tool. Call `run_policy_subtask` for the next atomic manipulation, `complete_task` if all goals in original_task are visibly complete, or `wait_operator` if blocked.'
         );
       }
     }

@@ -17,9 +17,43 @@ export interface Backend {
 }
 // The engine every host carries. Its recordings keep their form.
 export const defaultBackend = 'mujoco-wasm';
-// Engines a host can start beside the episode, by the name a run selects them with.
-export const hostBackends = ['mujoco-native'] as const;
-export type HostBackend = (typeof hostBackends)[number];
+// An engine a host can start beside the episode, in a process of its own that serves the workcell's package on a
+// pair of pipes.
+export interface PhysicsBackendSpec {
+  // The name a run selects the engine with, which the engine also reports as its backend's id.
+  id: string;
+  // The command that starts the engine, given the simulator's root directory. The host appends the package, the
+  // libraries and the pipes.
+  command: (coreRoot: string) => string[];
+  // False for an engine whose repeated runs of the same commands part in the last bits.
+  repeatable?: boolean;
+  // What the engine integrates on. A batch gives each episode of a `gpu` engine a device of its own.
+  deviceKind?: 'cpu' | 'gpu';
+}
+const backends = new Map<string, PhysicsBackendSpec>();
+// Adds an engine a host can start, or replaces the one registered under its id.
+export function registerPhysicsBackend(spec: PhysicsBackendSpec): void {
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(spec.id) || spec.id === defaultBackend)
+    throw new Error(`Invalid physics backend id ${spec.id}`);
+  backends.set(spec.id, spec);
+}
+export function physicsBackend(id: string): PhysicsBackendSpec | undefined {
+  return backends.get(id);
+}
+// Engines a host can start beside the episode, by the name a run selects them with, in the order registered.
+export function hostBackends(): string[] {
+  return [...backends.keys()];
+}
+// Every engine a run can name: the default one, then those a host can start.
+export function physicsBackends(): string[] {
+  return [defaultBackend, ...backends.keys()];
+}
+// MuJoCo's native build, which every host carries: the same engine as the default one, outside the browser runtime.
+registerPhysicsBackend({
+  id: 'mujoco-native',
+  command: (coreRoot) => ['uv', 'run', '--locked', '--project', coreRoot, 'python', coreRoot.replace(/\/?$/, '/') + 'scripts/physics_sidecar.py'],
+  deviceKind: 'cpu',
+});
 
 export type Start = Pick<Placement, 'name' | 'positionM' | 'yawRad' | 'pitchRad' | 'rollRad' | 'joints'>;
 // An object a scene holds: its name in the scene, the catalog object it is an instance of where that is not its

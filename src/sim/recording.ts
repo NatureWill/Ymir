@@ -4,18 +4,17 @@ import {
   canonical,
   catalogEntry,
   checkCommands,
-  humanTeacherPolicy,
   InputError,
   isObject,
-  policies,
+  isRemotePolicy,
+  readPolicy,
   sampleStride,
   type Command,
-  type Natura1ProfileId,
-  manipulationPolicy,
   type PolicyProfile,
   type Workcell,
 } from './contract';
-import { defaultBackend, hostBackends, type Backend } from '../physics/backend';
+import { defaultBackend, physicsBackend, type Backend } from '../physics/backend';
+import { remotePolicyBrand } from '../policy/remote-policy/registry';
 import { checkGripEngine, readGloveGrip, type GloveGrip } from '../physics/glove-grip';
 import { readGoal } from './goal';
 import { ruleOf, type Goal } from './rules';
@@ -47,7 +46,7 @@ export interface Exposure {
   tick: number;
   jpeg: string;
 }
-export interface Natura1Block {
+export interface RemotePolicyBlock {
   step: number;
   startTick: number;
   endTick: number;
@@ -58,18 +57,22 @@ export interface Natura1Block {
   // Per-block live measured state sent for `block_state` checkpoints on rollout steps.
   prefixAction?: string;
   submitted: number[][];
+  // What a controller profile records of a block beside its targets, where it has them: the tick its first target
+  // leaves, and the targets that brake the robot after the block. The profile that recorded them checks them.
+  firstEmissionTick?: number;
+  braking?: number[][];
 }
 // The move to the first block, admitted at startTick. Its targets leave one Action period later: the
 // plan rows, then the endpoint renewed until measured feedback settles and block 0 starts.
-export interface Natura1Entry {
+export interface RemotePolicyEntry {
   startTick: number;
   measured: number[];
   durationTicks: number;
   submitted: number[][];
 }
-export interface Natura1Trace {
+export interface RemotePolicyTrace {
   // Controller profiles newer than joint PCHIP name themselves.
-  profile?: Natura1ProfileId;
+  profile?: string;
   heldCommand?: number[];
   protocol: 10;
   model: string;
@@ -79,8 +82,8 @@ export interface Natura1Trace {
   blockState?: boolean;
   // Inference cadence when not the default synchronous block loop.
   mode?: 'sync' | 'async';
-  // What drew the frames.
-  renderer: 'ymir-studio@1';
+  // What drew the frames: the workbench's view, or a registered policy renderer as its id and build.
+  renderer: PolicyRendererName;
   publicationTicks: number;
   prompt: string;
   anchor: 'initial_command' | 'initial_state';
@@ -88,20 +91,53 @@ export interface Natura1Trace {
   sessionId: string;
   sessionEnded: boolean;
   // PCHIP entry between the first reply and its execution.
-  entry?: Natura1Entry;
-  blocks: Natura1Block[];
+  entry?: RemotePolicyEntry;
+  blocks: RemotePolicyBlock[];
 }
-export const recordingFormat = 'ymir-episode@1';
+// What drew a policy's frames: the workbench's Three.js view, or a renderer a program registers, named `id:build`.
+export type PolicyRendererName = 'ymir-studio@1' | `${string}:${string}`;
+export function isPolicyRendererName(value: unknown): value is PolicyRendererName {
+  return value === 'ymir-studio@1' || (typeof value === 'string' && /^[\w.@-]+:[\w.@+-]+$/.test(value));
+}
+// The formats a recording may state. A host writes the default one and reads any of them.
+const formats: string[] = [];
+let writtenFormat = '';
+// Adds a format a recording may state, and as the default the one a host writes from then on.
+export function registerRecordingFormat(format: string, isDefault = false): void {
+  if (!/^[a-z][a-z0-9-]*@[1-9][0-9]*$/.test(format)) throw new Error(`Invalid recording format ${format}`);
+  if (!formats.includes(format)) formats.push(format);
+  if (isDefault || !writtenFormat) writtenFormat = format;
+}
+registerRecordingFormat('ymir-episode@1', true);
+// The format a host writes.
+export function recordingFormat(): string {
+  return writtenFormat;
+}
+export function isRecordingFormat(format: unknown): format is string {
+  return typeof format === 'string' && formats.includes(format);
+}
+// The session trace of a recording, under whichever of the brand's accepted keys holds it.
+export function traceOf(recording: object): RemotePolicyTrace | undefined {
+  const record = recording as Record<string, unknown>;
+  for (const key of remotePolicyBrand().acceptedTraceKeys)
+    if (record[key] !== undefined) return record[key] as RemotePolicyTrace;
+}
+// A session trace as a recording keeps it: under the trace key of the brand in effect.
+export function traceField(trace: RemotePolicyTrace | undefined): Partial<Recording> {
+  return trace === undefined ? {} : ({ [remotePolicyBrand().traceKey]: trace } as Partial<Recording>);
+}
 // One episode as it ran: the spec it ran from, what controlled it, the targets the drivers admitted, the state at
 // every sample tick, the contact timeline and what it came to. A replay needs nothing else but the workcell's
 // package.
 export interface Recording {
-  format: typeof recordingFormat;
+  format: string;
   // The engine that integrated the episode, when it is not the default. A replay runs on the same engine.
   physics?: Backend;
   // The grip of the hands, when it is not the package's. A replay drives the commands with the same grip.
   gloveGrip?: GloveGrip;
-  natura1?: Natura1Trace;
+  // The session trace of a remote policy run. A file keeps it under the trace key of the brand that wrote it, which
+  // traceOf reads and traceField writes.
+  remotePolicy?: RemotePolicyTrace;
   measuredJoints?: { dtype: '<f8'; shape: [number, number]; data: string };
   policy: PolicyProfile;
   workcell: Workcell;
@@ -119,26 +155,29 @@ export type TraceReader = (
   input: unknown,
   run: Pick<EpisodeSpec, 'prompt' | 'horizonTicks'>,
   spec: Workcell
-) => Natura1Trace;
+) => RemotePolicyTrace;
 
 export const replayTolerance = 1e-7;
 const validateCommands = new Ajv().compile({ type: 'array', items: taskSchema.definitions.command });
 function vector(value: unknown, length: number): value is number[] {
   return Array.isArray(value) && value.length === length && value.every(Number.isFinite);
 }
-// The policy a recording names: one of the profiles a host runs.
-function readPolicy(value: unknown): PolicyProfile {
-  const policy = [...Object.values(policies), manipulationPolicy, humanTeacherPolicy].find((p) => canonical(p) === canonical(value));
-  if (!policy) throw new InputError('/policy', 'Unsupported recorded policy profile');
-  return policy;
+// Optional fields of a manifest that no engine reads: where the package came from and how its cameras are
+// calibrated. A recording made before its package stated one still replays on that package.
+const provenance = ['sourceRevision', 'wristCameras', 'tcanvas'];
+function sameWorkcell(recorded: unknown, installed: Workcell) {
+  if (canonical(recorded) === canonical(installed)) return true;
+  if (!isObject(recorded)) return false;
+  const stated = Object.entries(installed).filter(([key]) => !provenance.includes(key) || key in recorded);
+  return canonical(recorded) === canonical(Object.fromEntries(stated));
 }
 // A recording, checked against the installed manifest of the workcell it names.
 export function readRecording(input: unknown, workcell: Workcell, readTrace: TraceReader): Recording {
   if (
     !isObject(input) ||
-    input.format !== recordingFormat ||
+    !isRecordingFormat(input.format) ||
     input.sampleStride !== sampleStride ||
-    canonical(input.workcell) !== canonical(workcell)
+    !sameWorkcell(input.workcell, workcell)
   )
     throw new InputError('/recording', 'Incompatible recording, workcell or sample clock');
   const policy = readPolicy(input.policy),
@@ -150,12 +189,13 @@ export function readRecording(input: unknown, workcell: Workcell, readTrace: Tra
     entries = objects.map((o) => catalogEntry(workcell, o)!);
   const goal = input.goal === undefined ? undefined : readGoal(input.goal, objects, workcell, '/goal');
   if (goal && canonical(goal) !== canonical(input.goal)) throw new InputError('/goal', 'Expected the resolved goal');
-  // A recording from another engine names it, and it holds no Natura-1 run.
+  // A recording from another engine names it: one of the engines a host can start.
   const physics = input.physics;
   if (
     physics !== undefined &&
     (!isObject(physics) ||
-      !(hostBackends as readonly unknown[]).includes(physics.id) ||
+      typeof physics.id !== 'string' ||
+      !physicsBackend(physics.id) ||
       physics.id === defaultBackend ||
       ![physics.engine, physics.version, physics.device].every((v) => typeof v === 'string' && v) ||
       (physics.platform !== undefined && typeof physics.platform !== 'string') ||
@@ -164,17 +204,22 @@ export function readRecording(input: unknown, workcell: Workcell, readTrace: Tra
     throw new InputError('/physics', 'Unsupported recorded physics engine');
   const gloveGrip = input.gloveGrip === undefined ? undefined : readGloveGrip(input.gloveGrip);
   checkGripEngine(gloveGrip, rec.physics?.id ?? defaultBackend);
-  if (policy.id === 'natura-1') {
-    // A trace names the profile that ran it, unless that is joint PCHIP, and such a trace starts from the held
-    // command it records.
-    const profile: Natura1ProfileId = rec.natura1?.profile ?? policies.natura1.profile;
+  // A recording holds one session trace at most, under one of the keys the brand accepts.
+  const { id, acceptedTraceKeys } = remotePolicyBrand();
+  if (acceptedTraceKeys.filter((key) => input[key] !== undefined).length > 1)
+    throw new InputError(`/${id}`, 'Expected one session trace');
+  const trace = traceOf(input);
+  if (isRemotePolicy(policy)) {
+    // A trace names the profile that ran it, unless that is joint PCHIP, whose trace is its station's. A trace that
+    // names its profile starts from the held command it records.
+    const profile = trace?.profile ?? workcell.station.controller;
     if (
       profile !== policy.profile ||
-      (rec.natura1?.profile !== undefined && canonical(rec.natura1.heldCommand) !== canonical(rec.samples?.[0]?.targets)) ||
-      (rec.natura1?.sensor === 'tcanvas_rgb' && canonical(rec.natura1.heldCommand) !== canonical(rec.samples?.[0]?.joints))
+      (trace?.profile !== undefined && canonical(trace.heldCommand) !== canonical(rec.samples?.[0]?.targets)) ||
+      (trace?.sensor === 'tcanvas_rgb' && canonical(trace.heldCommand) !== canonical(rec.samples?.[0]?.joints))
     )
-      throw new InputError('/natura-1/profile', 'Controller, initial HOLD and recorded installation must agree');
-    readTrace(rec.natura1, spec, workcell);
+      throw new InputError(`/${id}/profile`, 'Controller, initial HOLD and recorded installation must agree');
+    readTrace(trace, spec, workcell);
     const m = rec.measuredJoints;
     if (!m || m.dtype !== '<f8' || canonical(m.shape) !== canonical([horizonTicks + 1, 54]))
       throw new InputError('/measuredJoints', 'Missing 600 Hz joint measurements');
@@ -185,8 +230,8 @@ export function readRecording(input: unknown, workcell: Workcell, readTrace: Tra
     for (let i = 0; i < bytes.length; i += 8)
       if (!Number.isFinite(view.getFloat64(i, true)))
         throw new InputError('/measuredJoints', 'Non-finite measurement');
-  } else if (rec.natura1 !== undefined || rec.measuredJoints !== undefined)
-    throw new InputError('/natura-1', 'Unexpected Natura-1 recording fields');
+  } else if (trace !== undefined || rec.measuredJoints !== undefined)
+    throw new InputError(`/${id}`, `Unexpected ${remotePolicyBrand().label} recording fields`);
   if (!validateCommands(rec.issued)) throw new InputError('/issued', 'Expected tick-indexed joint targets');
   checkCommands(rec.issued, horizonTicks, workcell);
   const n = Math.ceil(horizonTicks / sampleStride) + 1;

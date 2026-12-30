@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import loadMuJoCo from '@mujoco/mujoco';
 import { groundOf, installation, localManifest, localPhysics, localReplayManifest, workcellDir } from '../src/host/local';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { recordedManifestPaths, type Workcell } from '../src/sim/contract';
 import { Physics } from '../src/physics/mujoco';
 import { compareRecording, readRecording } from '../src/sim/recording';
@@ -67,7 +67,7 @@ test('a scene places objects of both libraries, and its recording replays on bot
   episode.advance(600);
   expect(episode.result()).toMatchObject({ success: true });
   const recorded = JSON.parse(JSON.stringify(episode.recording()));
-  expect(recordedManifestPaths(recorded, installation).libraries).toEqual(
+  expect(recordedManifestPaths(recorded, installation()).libraries).toEqual(
     spec.libraries.map((l) => `libraries/${l.packageSha256}.json`)
   );
   // The replay finds the package and both libraries by their digests.

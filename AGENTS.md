@@ -9,9 +9,10 @@
 
 ## Where Things Live
 
-- Ymir holds the simulation core, the dual-arm ROKAE-Wuji workcell (`nominal`), the Three.js Workbench and headless camera views, the `ymir-ir@1` Physical System 0 compiler and 600 Hz RT kernel, the MCP and Pi agent bridges, the `Natura-1` policy coordinator, and minimal built-in example tasks.
+- Ymir holds the simulation core, the dual-arm ROKAE-Wuji workcell (`nominal`), the Three.js Workbench and headless camera views, the `ymir-ir@1` Physical System 0 compiler and 600 Hz RT kernel, the MCP and Pi agent bridges, the `Natura-1` policy coordinator, the extension registries, and minimal built-in example tasks.
 - Task suites, custom objects, domain scenes, custom success rules, task-specific teachers, and localized Workbench strings belong in embedding repositories (such as [`ymir-tasks`](https://github.com/NatureWill/ymir-tasks)), registered through Ymir's [extension points](docs/initial-design.md#extension-points) without modifying Ymir itself.
-- Describe the robot once (`assets/robot.json` and `assets/workcell.json`). Its geometry, finishes, dual-quaternion-skinned gloves, and calibrated cameras are compiled into its workcell package.
+- Describe each robot installation once, as a workcell profile (`workcells/<profile>/profile.json`, `robot.json`, and `stations.json`). Its geometry, finishes, dual-quaternion-skinned gloves, and calibrated cameras are compiled into its workcell package.
+- Name the remote policy `remote-policy` in source paths, identifiers, and module names. Take every public name (CLI options, routes, recording keys, UI labels) from the brand in `src/policy/remote-policy/registry.ts`, which defaults to `Natura-1`.
 - Setup and default tests require only tools every contributor can run locally (Git, Git LFS, Bun, `uv`, and Chrome/Chromium for browser tests).
 
 ## Development

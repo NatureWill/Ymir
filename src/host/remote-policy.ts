@@ -1,29 +1,29 @@
 import { resolve } from 'node:path';
-import { runPiNatura1Orchestrator } from '../agent/natura-1-orchestrator';
-import { executeNatura1Subtask, type OrchestratorInstructionStyle } from '../policy/natura-1/orchestrator';
-import { trainingGeometry } from '../policy/natura-1/profile';
-import { Natura1Run, type EpisodeHost, type Natura1InferenceMode } from '../policy/natura-1/run';
-import { modelRoute, requirePrompt } from '../policy/natura-1/wire';
-import { defaultBackend, type Backend } from '../physics/backend';
+import { runPiRemotePolicyOrchestrator } from '../agent/remote-policy-orchestrator';
+import { executeRemotePolicySubtask, type OrchestratorInstructionStyle } from '../policy/remote-policy/orchestrator';
+import { trainingGeometry } from '../policy/remote-policy/profile';
+import { remotePolicyBrand } from '../policy/remote-policy/registry';
+import { RemotePolicyRun, type EpisodeHost, type ExposeOptions, type RemotePolicyInferenceMode } from '../policy/remote-policy/run';
+import { modelRoute, requirePrompt } from '../policy/remote-policy/wire';
+import { defaultBackend, type Backend, type Dynamics } from '../physics/backend';
 import type { GloveGrip } from '../physics/glove-grip';
-import { catalogEntry, InputError, type Natura1Policy, type Workcell } from '../sim/contract';
+import type { Physics } from '../physics/mujoco';
+import { catalogEntry, InputError, type RemotePolicy, type Workcell } from '../sim/contract';
 import type { EndAfterSuccessOptions } from '../sim/episode';
-import type { Natura1Trace, Recording, Result, Sample } from '../sim/recording';
+import type { RemotePolicyTrace, Recording, Result, Sample } from '../sim/recording';
 import type { AgentReasoningLevel, AgentServiceTier, VlmModelEntry } from '../vlm/config';
 import { poses } from '../web/geometry';
 import { inWorkbench } from './browser';
 import { direct, readKey } from './gateway';
-import { saveNew, workcellDir } from './local';
+import { installation, localPhysics, saveNew, workcellDir, workcellProfile } from './local';
+import { getPolicyRenderer, policyRenderers, rendererName, type PolicyRendererClient, type RenderedImage } from './render-registry';
+import { openDynamics } from './sidecar';
+import { openEpisode } from '../task/open';
 import { goalOf, instantiate, seedsOf, type Task } from '../task/task';
 
-export interface RenderedImage {
-  camera?: string;
-  width: number;
-  height: number;
-  pixels: Uint8Array;
-}
+export type { RenderedImage };
 
-export interface Natura1OrchestrateOptions {
+export interface RemotePolicyOrchestrateOptions {
   baseUrl: string;
   modelId: string;
   apiKey?: string;
@@ -37,14 +37,14 @@ export interface Natura1OrchestrateOptions {
 }
 
 // One episode where it runs: its start, the clock and camera the session drives, and what it leaves.
-interface Staged {
+export interface Staged {
   // What draws the camera, where it is not the workbench's view.
-  renderer?: Natura1Trace['renderer'];
+  renderer?: RemotePolicyTrace['renderer'];
   initial: Sample;
   host: EpisodeHost;
   state(): Promise<{ tick: number; joints: number[]; done: boolean; result?: Result }>;
   result(): Promise<Result>;
-  recording(trace?: Natura1Trace, options?: { partial?: boolean; asActions?: boolean }): Promise<Recording>;
+  recording(trace?: RemotePolicyTrace, options?: { partial?: boolean; asActions?: boolean }): Promise<Recording>;
 }
 
 // Rows of 8-bit RGB as a JPEG of quality 90, the quality of the workbench's exposures. Bun's encoder reads an image
@@ -77,12 +77,52 @@ export function headMatrix(world: Parameters<typeof poses>[0]) {
   return [r[0], r[3], r[6], 0, r[1], r[4], r[7], 0, r[2], r[5], r[8], 0, x, y, z, 1];
 }
 
-// Runs Natura-1 sessions over the task's seeds in the workbench, in a headless browser whose Three.js view is the
-// model's camera. The workbench integrates on the default engine.
-export async function runNatura1(
+// One episode on the host's own world, whose camera a registered policy renderer draws: the session drives the
+// episode's clock directly, on the engine the run names.
+export function hostStage(
+  world: Physics,
+  task: Task,
+  seed: number,
+  client: PolicyRendererClient,
+  options: {
+    policy: RemotePolicy;
+    horizonTicks: number;
+    endAfterSuccess?: EndAfterSuccessOptions;
+    dynamics?: Dynamics;
+    gloveGrip?: GloveGrip;
+  }
+): Staged {
+  const episode = openEpisode(world, task, seed, { ...options, capture: true });
+  const state = () => ({ tick: episode.tick, joints: episode.sample().joints, done: episode.done, result: episode.result() });
+  return {
+    renderer: rendererName(client),
+    initial: episode.sample(),
+    host: {
+      advance: async (ticks) => {
+        episode.advance(ticks);
+        return { ...episode.sample(), done: episode.done };
+      },
+      append: async (commands, until) => episode.append(commands, until),
+      expose: async (exposure?: ExposeOptions) => ({
+        tick: episode.tick,
+        jpeg: await jpegOf(await client.expose(world, exposure)),
+        camera: headMatrix(world),
+      }),
+    },
+    state: async () => state(),
+    result: async () => episode.result(),
+    recording: async (trace, kind) =>
+      kind?.partial || kind?.asActions ? episode.snapshot(trace, Boolean(kind.asActions)) : episode.recording(trace),
+  };
+}
+
+// Runs remote policy sessions over the task's seeds. Without a renderer they run in the workbench, in a headless
+// browser whose Three.js view is the model's camera, and the workbench integrates on the default engine. With a
+// registered policy renderer they run on the host's own world, on the engine the run names.
+export async function runRemotePolicy(
   task: Task,
   spec: Workcell,
-  _policy: Natura1Policy,
+  _policy: RemotePolicy,
   seeds: number[],
   horizonTicks: number,
   ticks: number,
@@ -91,17 +131,28 @@ export async function runNatura1(
   record?: string,
   engine?: string,
   gloveGrip?: GloveGrip,
-  natura1Mode: Natura1InferenceMode = 'sync',
-  orchestrate?: Natura1OrchestrateOptions,
-  endAfterSuccess?: EndAfterSuccessOptions
+  policyMode: RemotePolicyInferenceMode = 'sync',
+  orchestrate?: RemotePolicyOrchestrateOptions,
+  endAfterSuccess?: EndAfterSuccessOptions,
+  // The registered policy renderer that draws the camera in place of the workbench, and the look it draws.
+  renderer?: { id: string; look?: string }
 ): Promise<{ episodes: object[]; physics?: Backend }> {
-  if (engine !== undefined && engine !== defaultBackend)
+  const drawn = renderer && getPolicyRenderer(renderer.id);
+  if (renderer && !drawn)
+    throw new InputError(
+      '/renderer',
+      policyRenderers().length ? `Choose a policy renderer of ${policyRenderers().join(', ')}` : 'No policy renderer is registered'
+    );
+  if (!drawn && engine !== undefined && engine !== defaultBackend)
     throw new InputError('/physics', `The workbench integrates on ${defaultBackend}`);
   const { model } = modelRoute(url);
   // Each episode has the instruction of its own seed.
   const prompts = new Map(seedsOf(task).map((seed) => [seed, requirePrompt(instantiate(task, seed).prompt)]));
   const key = await readKey(keyFile);
-  const geometry = await trainingGeometry(await Bun.file(resolve(workcellDir, 'natura-1-training.json')).bytes());
+  const geometry = await trainingGeometry(
+    await Bun.file(resolve(workcellDir, 'training-geometry.json')).bytes(),
+    installation().trainingGeometrySha256
+  );
   const sceneObjects = task.scene.objects.map((o) => ({
     name: o.name,
     isContainer: Boolean(catalogEntry(spec, o)?.interiorM),
@@ -124,7 +175,7 @@ export async function runNatura1(
         process.on('SIGTERM', cancel);
         try {
           const capTicks = Math.min(ticks, horizonTicks);
-          const report = await runPiNatura1Orchestrator({
+          const report = await runPiRemotePolicyOrchestrator({
             ...orchestrate,
             signal: abort.signal,
             env: {
@@ -145,17 +196,17 @@ export async function runNatura1(
               captureHeadJpeg: async (scale = 1) => (await host.expose({ scale })).jpeg,
               executeSubtask: async (sub) => {
                 console.error(`[orchestrate:${task.id}#${seed}] step ${sub.step} -> ${sub.instruction}`);
-                const out = await executeNatura1Subtask({
+                const out = await executeRemotePolicySubtask({
                   host,
                   spec,
                   geometry,
                   seed,
-                  natura1Model: model,
+                  policyModel: model,
                   horizonTicks: capTicks,
                   confirmedUntilTick,
                   connect: direct(url, key),
                   renderer,
-                  natura1Mode,
+                  policyMode,
                   instruction: sub.instruction,
                   maxSimS: sub.maxSimS,
                   verifyIntervalSimS: sub.verifyIntervalSimS,
@@ -226,7 +277,7 @@ export async function runNatura1(
         }
       }
 
-      const run = new Natura1Run(
+      const run = new RemotePolicyRun(
         { prompt: prompts.get(seed), horizonTicks },
         seed,
         model,
@@ -237,7 +288,7 @@ export async function runNatura1(
         direct(url, key),
         undefined,
         renderer,
-        natura1Mode
+        policyMode
       );
       let cancelled = false;
       const cancel = () => {
@@ -272,15 +323,38 @@ export async function runNatura1(
     }
     return episodes;
   };
+  if (drawn) {
+    const world = await localPhysics(spec);
+    let dynamics: Dynamics | undefined, client: PolicyRendererClient | undefined;
+    try {
+      dynamics = await openDynamics(engine, spec);
+      client = await drawn.create({ spec, profile: workcellProfile(), look: renderer!.look });
+      const episodes = await sessions(async (seed) =>
+        hostStage(world, task, seed, client!, {
+          policy: _policy,
+          horizonTicks,
+          endAfterSuccess: goalOf(task, seed) ? endAfterSuccess : undefined,
+          dynamics,
+          gloveGrip,
+        })
+      );
+      return { episodes, physics: (dynamics ?? world).backend };
+    } finally {
+      await client?.close();
+      dynamics?.close();
+      world.close();
+    }
+  }
+  const policyId = remotePolicyBrand().id;
   const episodes = await inWorkbench(
     (page) =>
       sessions(async (seed) => ({
         initial: await page.evaluate(
-          async ({ task, seed, horizonTicks, endAfterSuccess }) => {
-            await window.ymir!.load(task, seed, 'natura-1', horizonTicks, undefined, undefined, endAfterSuccess);
+          async ({ task, seed, horizonTicks, endAfterSuccess, policyId }) => {
+            await window.ymir!.load(task, seed, policyId, horizonTicks, undefined, undefined, endAfterSuccess);
             return window.ymir!.state().sample;
           },
-          { task, seed, horizonTicks, endAfterSuccess: goalOf(task, seed) ? endAfterSuccess : undefined }
+          { task, seed, horizonTicks, endAfterSuccess: goalOf(task, seed) ? endAfterSuccess : undefined, policyId }
         ),
         host: {
           advance: (n) => page.evaluate((n) => window.ymir!.host.advance(n), n),

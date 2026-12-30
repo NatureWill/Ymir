@@ -8,10 +8,10 @@ import { largestMotion, motionOf } from '../src/host/motion';
 import { policies } from '../src/sim/contract';
 import { openEpisode } from '../src/task/open';
 import { resolveTask } from '../src/task/task';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { compareRecording, readRecording } from '../src/sim/recording';
 import pushInput from '../examples/push.json';
-import natura1PushInput from '../examples/natura-1-push.json';
+import remotePolicyPushInput from '../examples/remote-policy-push.json';
 import pushBlock from '../assets/scenes/push-block.json';
 // The example tasks register their teachers.
 import '../examples';
@@ -40,7 +40,7 @@ test('a batch runs every seed of each task, records it and counts the verdicts',
   // The scene inline, so the files in the temporary directory name no scene beside them.
   const push = { ...pushInput, scene: { extends: 'workstation', objects: pushBlock.objects } };
   await Bun.write(two, JSON.stringify({ ...push, episodes: { seeds: [42, 43] } }));
-  await Bun.write(short, JSON.stringify({ ...natura1PushInput, scene: push.scene, horizonTicks: 60 }));
+  await Bun.write(short, JSON.stringify({ ...remotePolicyPushInput, scene: push.scene, horizonTicks: 60 }));
   const out = join(directory, 'out');
   const summary = await runBatch([two, short], spec, { out, run: ['--policy', 'teacher'], jobs: 3 });
   expect(summary).toMatchObject({

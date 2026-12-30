@@ -12,7 +12,8 @@ import {
   type SandboxSession,
 } from './agent-sandbox';
 import { root as ymirRoot } from './local';
-import { createNatura1OrchestrateHub, type Natura1OrchestrateWsData } from './natura-1-orchestrator-ws';
+import { remotePolicyOrchestratePaths } from '../policy/remote-policy/registry';
+import { createRemotePolicyOrchestrateHub, type RemotePolicyOrchestrateWsData } from './remote-policy-orchestrator-ws';
 import { listVlmModels, ProxyHttpError, resolveProxyTarget, savedVlmConfig, type ServerVlmConfig } from './vlm';
 import { TabControl, workbenchBackend } from './workbench-backend';
 
@@ -29,7 +30,7 @@ export interface AgentPtyWsData {
   sessionId?: string;
 }
 
-export type AgentWsData = AgentBridgeWsData | AgentPtyWsData | Natura1OrchestrateWsData;
+export type AgentWsData = AgentBridgeWsData | AgentPtyWsData | RemotePolicyOrchestrateWsData;
 
 interface PendingRpc {
   resolve(value: unknown): void;
@@ -143,7 +144,7 @@ export function createAgentHost(
     workbenchBackend(() => [...bridges.values()].map((bridge) => bridge.control), lapsed, getPort),
     { version: packageJson.version, mcpUrl },
   );
-  const orchestrateHub = createNatura1OrchestrateHub({ serverVlm, fetcher });
+  const orchestrateHub = createRemotePolicyOrchestrateHub({ serverVlm, fetcher });
 
   const callBrowser = (bridge: BridgeSession, method: string, params: unknown): Promise<unknown> => {
     const id = crypto.randomUUID();
@@ -488,10 +489,10 @@ export function createAgentHost(
         return 'upgraded';
       }
 
-      if (url.pathname === '/agent/natura-1-orchestrate') {
+      if (remotePolicyOrchestratePaths().includes(url.pathname)) {
         if (request.method !== 'GET') return new Response(null, { status: 405 });
         if (request.headers.get('origin') !== 'http://' + host) return new Response(null, { status: 403 });
-        if (!upgrade(request, { kind: 'natura-1-orchestrate', sessionId: crypto.randomUUID() })) {
+        if (!upgrade(request, { kind: 'remote-policy-orchestrate', sessionId: crypto.randomUUID() })) {
           return new Response(null, { status: 426 });
         }
         return 'upgraded';
@@ -512,8 +513,8 @@ export function createAgentHost(
 
     ws: {
       open(ws) {
-        if (ws.data.kind === 'natura-1-orchestrate') {
-          orchestrateHub.open(ws as ServerWebSocket<Natura1OrchestrateWsData>);
+        if (ws.data.kind === 'remote-policy-orchestrate') {
+          orchestrateHub.open(ws as ServerWebSocket<RemotePolicyOrchestrateWsData>);
           return;
         }
         if (ws.data.kind === 'agent-bridge') {
@@ -562,8 +563,8 @@ export function createAgentHost(
       },
 
       message(ws, message) {
-        if (ws.data.kind === 'natura-1-orchestrate') {
-          orchestrateHub.message(ws as ServerWebSocket<Natura1OrchestrateWsData>, message);
+        if (ws.data.kind === 'remote-policy-orchestrate') {
+          orchestrateHub.message(ws as ServerWebSocket<RemotePolicyOrchestrateWsData>, message);
           return;
         }
         if (ws.data.kind === 'agent-bridge') {
@@ -648,8 +649,8 @@ export function createAgentHost(
       },
 
       close(ws) {
-        if (ws.data.kind === 'natura-1-orchestrate') {
-          orchestrateHub.close(ws as ServerWebSocket<Natura1OrchestrateWsData>);
+        if (ws.data.kind === 'remote-policy-orchestrate') {
+          orchestrateHub.close(ws as ServerWebSocket<RemotePolicyOrchestrateWsData>);
           return;
         }
         if (ws.data.kind === 'agent-pty') {

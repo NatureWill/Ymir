@@ -1,10 +1,18 @@
 import { cp, mkdir, rename, utimes } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import { installation, localManifest, root, workcellDir } from './local';
+import { loadHostExtensions } from './cli-registry';
+import { localManifest, root, workcellDir, workcellProfile } from './local';
+import { profileAsset } from './workcell-profile';
 import { readWorkcell, withLibraries } from '../sim/contract';
 
 export const dist = resolve(root, 'dist');
+// The files of a workcell profile's decorative housing and of the look of its work surface, by the asset's name.
+export const housingFiles = (asset: string) => [`${asset}-shell.json`, `${asset}-shell.bin`, `${asset}-chest-logo.png`];
+export const lookFiles = (look: string) => ['color', 'roughness', 'normal'].map((map) => `${look}_${map}.jpg`);
 export async function build(directory = dist) {
+  await loadHostExtensions();
+  const profile = workcellProfile(),
+    installation = profile.installation;
   const spec = await localManifest();
   await mkdir(directory, { recursive: true });
   const sources = ['app.ts', 'worker.ts'].map((name) => resolve(root, 'src/web', name));
@@ -45,12 +53,18 @@ export async function build(directory = dist) {
     ['node_modules/@fontsource-variable/geist/LICENSE', 'licenses/geist.txt'],
     ['node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2', 'fonts/geist.woff2'],
   ];
-  // The operator view's decorative housing, with its notice.
-  for (const name of ['n001-shell.json', 'n001-shell.bin', 'n001-chest-logo.png', 'UPSTREAM.md'])
-    assets.push(['assets/housing/' + name, 'housing/' + name]);
-  // The work surface's wood, which every view draws, with its notice.
-  for (const name of ['wood095_color.jpg', 'wood095_roughness.jpg', 'wood095_normal.jpg', 'UPSTREAM.md'])
-    assets.push(['assets/looks/' + name, 'looks/' + name]);
+  // What the profile dresses the workbench in, each with its notice where it has one: the operator view's decorative
+  // housing, unless the profile turns it off, and the look of the work surface, which every view draws.
+  const dress = (folder: string, names: string[]) => {
+    for (const name of [...names, 'UPSTREAM.md']) {
+      const file = profileAsset(profile, `${folder}/${name}`);
+      if (file) assets.push([file, `${folder}/${name}`]);
+      else if (name !== 'UPSTREAM.md') throw new Error(`The workcell profile ${profile.name} names a missing ${folder}/${name}`);
+    }
+  };
+  const { housing, tableLook } = installation;
+  if (housing && housing.mode !== 'off' && housing.asset) dress('housing', housingFiles(housing.asset));
+  if (tableLook) dress('looks', lookFiles(tableLook));
   // Every prepared library, so that a recording replays on the one it ran on: its manifest, parts and notices.
   const libraries = await Bun.file(resolve(workcellDir, 'libraries.json')).json();
   for await (const path of new Bun.Glob('libraries/*.json').scan(workcellDir)) {
@@ -96,8 +110,8 @@ export async function build(directory = dist) {
       ]
     );
   }
-  const training = resolve(workcellDir, 'natura-1-training.json');
-  if (await Bun.file(training).exists()) assets.push([training, 'workcell/natura-1-training.json']);
+  const training = resolve(workcellDir, 'training-geometry.json');
+  if (await Bun.file(training).exists()) assets.push([training, 'workcell/training-geometry.json']);
   assets.push(['node_modules/@msgpack/msgpack/LICENSE', 'licenses/msgpack.txt']);
   // Copied files keep their source times, so the server's ETags survive a rebuild.
   for (const [from, to] of assets)
@@ -107,10 +121,16 @@ export async function build(directory = dist) {
       .filter((to) => /\.(mjb|bin|wasm|js)$/.test(to))
       .map((to) => precompress(resolve(directory, to)))
   );
-  const index = resolve(directory, 'workcell/workcell.json');
-  const temporary = index + '.' + crypto.randomUUID() + '.tmp';
-  await Bun.write(temporary, JSON.stringify(spec) + '\n');
-  await rename(temporary, index);
+  // The default station's workcell, and the installation the page and its worker read in place of the profile.
+  for (const [name, value] of [
+    ['workcell.json', spec],
+    ['installation.json', { profile: profile.name, ...installation }],
+  ] as const) {
+    const index = resolve(directory, 'workcell', name);
+    const temporary = index + '.' + crypto.randomUUID() + '.tmp';
+    await Bun.write(temporary, JSON.stringify(value) + '\n');
+    await rename(temporary, index);
+  }
   // The indexes of the prepared stations and libraries, each replaced whole.
   for (const name of ['stations.json', 'libraries.json']) {
     const target = resolve(directory, 'workcell', name);

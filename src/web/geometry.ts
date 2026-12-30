@@ -1,5 +1,6 @@
 import type { MjData, MjModel } from '@mujoco/mujoco';
 import type { Physics } from '../physics/mujoco';
+import { wristCamerasOf } from '../render/cameras';
 import type { Finish, Geometry, ObjectPreview, Shape, Skin, Surface, Texture } from './protocol';
 
 export interface VisualMesh {
@@ -8,13 +9,14 @@ export interface VisualMesh {
   faces: Uint32Array;
   faceNormals: Uint32Array;
 }
-type Stated = Finish & { color?: number[]; normalMap?: number };
+type Stated = Finish & { color?: number[]; normalMap?: number; map?: number };
 // What a package draws of its robot. `geoms` gives the drawn-only meshes by geom id: in the physics model each such
 // geom is a small sphere. `finishes` gives, by geom id, how each drawn geom of the robot is finished, with the sRGB
 // color that replaces the geom's own where the robot description states one. `covered` are the robot's geoms that lie
 // under a skin, of which nothing is drawn. `added` are rigid parts beyond the model's geoms: each rides on a geom,
 // with its mesh in that geom's frame. `skins` bend with the geoms they name as bones. `maps` are the images the
-// finishes name, each by its position.
+// finishes name, each by its position: a `normalMap` for a surface's relief, and a `map` for the base colour of a
+// skin.
 export interface Visuals {
   geoms: Map<number, number>;
   meshes: VisualMesh[];
@@ -53,7 +55,8 @@ export function readVisuals(bytes: ArrayBuffer): Visuals {
         !unit(f?.roughness) ||
         !unit(f?.metallic) ||
         (f.color !== undefined && !(Array.isArray(f.color) && f.color.length === 3 && f.color.every(unit))) ||
-        (f.normalMap !== undefined && !(count(f.normalMap) && f.normalMap < lists[7].length))
+        (f.normalMap !== undefined && !(count(f.normalMap) && f.normalMap < lists[7].length)) ||
+        (f.map !== undefined && !(count(f.map) && f.map < lists[7].length))
     ) ||
     lists[3].some((g) => !Array.isArray(g) || g.length !== 2 || !count(g[0]) || !count(g[1]) || g[1] >= lists[2].length) ||
     lists[0].some((m) => !count(m?.vertices) || !count(m?.normals) || !count(m?.faces)) ||
@@ -217,6 +220,7 @@ export function readGeometry(world: Physics, visuals?: Visuals, scene = false): 
     stated?.color?.slice() ?? Array.from((m.geom_rgba as Float32Array).subarray(geom * 4, geom * 4 + 3));
   // The package's maps follow the model's textures.
   const mapOf = (stated?: Stated) => (stated?.normalMap === undefined ? undefined : m.ntex + stated.normalMap);
+  const baseOf = (stated?: Stated) => (stated?.map === undefined ? undefined : m.ntex + stated.map);
   const finishOf = ({ roughness, metallic }: Stated): Finish => ({ roughness, metallic });
   for (let id = 0; id < m.ngeom; id++) {
     if (m.geom_group[id] === 3 || m.geom_rgba[id * 4 + 3] === 0 || visuals?.covered.has(id)) continue;
@@ -316,13 +320,16 @@ export function readGeometry(world: Physics, visuals?: Visuals, scene = false): 
       weights: skin.weights.slice(),
       color: colorOf(skin.bones[0], finish),
       finish: finishOf(finish),
+      ...(baseOf(finish) !== undefined && { texture: baseOf(finish) }),
       ...(mapOf(finish) !== undefined && { normalMap: mapOf(finish) }),
     })
   );
-  const used = new Set([...shapes, ...skins].flatMap((s) => (s.normalMap === undefined ? [] : [s.normalMap])));
-  for (const id of used) {
+  // A map of numbers, as a normal map, is read as it is. A base colour map is sRGB color.
+  const relief = new Set([...shapes, ...skins].flatMap((s) => (s.normalMap === undefined ? [] : [s.normalMap])));
+  const colored = new Set(skins.flatMap((s) => (s.texture === undefined ? [] : [s.texture])));
+  for (const id of new Set([...relief, ...colored])) {
     const { width, height, pixels } = visuals.maps[id - m.ntex];
-    textures.set(id, { id, width, height, pixels: pixels.slice(), linear: true });
+    textures.set(id, { id, width, height, pixels: pixels.slice(), ...(relief.has(id) && { linear: true }) });
   }
   return { shapes, surfaces: [...surfaces.values()], textures: [...textures.values()], skins };
 }
@@ -355,8 +362,12 @@ export function poses(world: Physics, ids: number[]) {
     out.set(xmat.subarray(rightId * 9, rightId * 9 + 9), 15);
     return out;
   };
-  const wrists = bodyPair('AR5-5_08L-W4C6C11_link7', 'AR5-5_08R-W4C1C9-ZY2_link7');
-  const armLink5 = bodyPair('AR5-5_08L-W4C6C11_link5', 'AR5-5_08R-W4C1C9-ZY2_link5');
+  // The bodies the calibrated wrist cameras ride, and the forearm link two joints above each, which the wrist views
+  // keep clear of.
+  const { left, right } = wristCamerasOf(world.spec);
+  const wrists = bodyPair(left.body, right.body);
+  const forearm = (body: string) => (/link7$/.test(body) ? body.replace(/link7$/, 'link5') : '');
+  const armLink5 = bodyPair(forearm(left.body), forearm(right.body));
   return {
     poses: geomPoses(data, ids),
     head,

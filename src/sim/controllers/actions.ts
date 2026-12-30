@@ -1,3 +1,4 @@
+import { brandLabel } from '../../policy/remote-policy/registry';
 import type { Command } from '../contract';
 import type { Measurement } from '../measurement';
 
@@ -47,7 +48,7 @@ export class AppendedActions implements ActionSource {
     this.until = until;
   }
   next(tick: number) {
-    if (tick >= this.until) throw new Error('Natura-1 has no action for this tick');
+    if (tick >= this.until) throw new Error(`${brandLabel()} has no action for this tick`);
     const command = this.commands[this.cursor];
     if (command?.tick === tick) {
       this.cursor++;

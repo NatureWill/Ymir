@@ -11,7 +11,7 @@ import stackInput from '../examples/stack-three.json';
 
 async function packages() {
   const specs = new Map<string, Workcell>();
-  for (const station of Object.keys(installation.stations)) {
+  for (const station of Object.keys(installation().stations)) {
     const spec = await localManifest(station);
     specs.set(spec.packageSha256, spec);
   }

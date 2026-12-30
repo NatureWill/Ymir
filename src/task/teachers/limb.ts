@@ -108,7 +108,7 @@ function solve(a: number[][], b: number[]) {
 
 
 export const radians = (degrees: number[]) => degrees.map((d) => (d * Math.PI) / 180);
-// The arm posture the redundant joint is drawn to, the left arm's in the grasps of a Natura-1 route that stacks
+// The arm posture the redundant joint is drawn to, the left arm's in the grasps of a model policy route that stacks
 // blocks. The right arm mirrors the odd joints.
 const ELBOW = radians([77, 68, -58, 82, 64, -6, -4]);
 

@@ -1,8 +1,9 @@
-import { bytes64, InputError, isObject, policies, stationPolicy, type Workcell } from '../../sim/contract';
+import { bytes64, InputError, isObject, type Workcell } from '../../sim/contract';
 import type { EpisodeSpec } from '../../sim/spec';
-import type { Natura1Trace } from '../../sim/recording';
+import { isPolicyRendererName, type RemotePolicyTrace } from '../../sim/recording';
 import { publicationCount, traceController } from './controller';
-import { admit, admitted, geometryHash, jointRows, pchipBlock, publicationTicks } from './profile';
+import { admit, admitted, jointRows, pchipBlock, publicationTicks } from './profile';
+import { brandLabel, isJointPchip, tracePath } from './registry';
 import { checkJpeg, floatRows, requirePrompt, sessionId } from './wire';
 
 function checkHistoryRows(historyBase64: string, rows: number[][], strideOffset: number) {
@@ -25,14 +26,14 @@ function checkHistoryRows(historyBase64: string, rows: number[][], strideOffset:
       0,
     ];
     if (channels.some((value, j) => row[18 + j] !== Math.fround(value)))
-      throw new InputError('/natura-1/historyAction', 'History differs from the dispatched Joint targets');
+      throw new InputError(tracePath('historyAction'), 'History differs from the dispatched Joint targets');
   }
 }
 
-function readAsyncTrace(trace: Natura1Trace, spec: Workcell, horizon: number): Natura1Trace {
+function readAsyncTrace(trace: RemotePolicyTrace, spec: Workcell, horizon: number): RemotePolicyTrace {
   const held = trace.heldCommand;
   if (
-    stationPolicy(spec) !== policies.natura1 ||
+    !isJointPchip(spec.station.controller) ||
     trace.profile !== undefined ||
     trace.sensor !== 'tcanvas_rgb' ||
     trace.blockState !== true ||
@@ -41,7 +42,7 @@ function readAsyncTrace(trace: Natura1Trace, spec: Workcell, horizon: number): N
     held.length !== 54 ||
     !held.every(Number.isFinite)
   )
-    throw new InputError('/natura-1/profile', 'Invalid Dual-Phase Async T-Canvas trace');
+    throw new InputError(tracePath('profile'), 'Invalid Dual-Phase Async T-Canvas trace');
   floatRows(bytes64(trace.initialState), 1, 81);
   const executed: number[][] = [];
   let pchipAt: number[] | undefined;
@@ -49,7 +50,7 @@ function readAsyncTrace(trace: Natura1Trace, spec: Workcell, horizon: number): N
   let tick = 0;
   for (const [step, block] of trace.blocks.entries()) {
     if (!block || tick >= horizon)
-      throw new InputError('/natura-1/blocks', 'Invalid action or exposure schedule');
+      throw new InputError(tracePath('blocks'), 'Invalid action or exposure schedule');
     const action = floatRows(bytes64(block.action), 8, 81);
     const knots = jointRows(action).map((row) => admit(spec, row));
     const start = step === 0 ? 0 : 120 + 240 * step;
@@ -79,38 +80,38 @@ function readAsyncTrace(trace: Natura1Trace, spec: Workcell, horizon: number): N
       !Array.isArray(block.frames) ||
       block.frames.length !== expectedFrames.length
     )
-      throw new InputError('/natura-1/blocks', 'Invalid action or exposure schedule');
+      throw new InputError(tracePath('blocks'), 'Invalid action or exposure schedule');
     block.frames.forEach((frame, i) => {
-      if (frame?.tick !== expectedFrames[i]) throw new InputError('/natura-1/frames', 'Mismatched exposure tick');
+      if (frame?.tick !== expectedFrames[i]) throw new InputError(tracePath('frames'), 'Mismatched exposure tick');
       checkJpeg(bytes64(frame.jpeg), 384);
     });
     const count = publicationCount(start, end);
     if (!admitted(block.submitted, dense.slice(0, count), spec))
-      throw new InputError('/natura-1/submitted', 'Submitted target differs from the recorded action and profile');
+      throw new InputError(tracePath('submitted'), 'Submitted target differs from the recorded action and profile');
     if (step === 0) {
       if (block.historyAction !== undefined || block.prefixAction !== undefined)
-        throw new InputError('/natura-1', 'Unexpected bootstrap history');
+        throw new InputError(tracePath(), 'Unexpected bootstrap history');
     } else if (step === 1) {
       if (block.historyAction !== undefined)
-        throw new InputError('/natura-1', 'Unexpected Phase B bootstrap history');
+        throw new InputError(tracePath(), 'Unexpected Phase B bootstrap history');
       if (typeof block.prefixAction !== 'string')
-        throw new InputError('/natura-1/prefixAction', 'Missing async prefixAction');
+        throw new InputError(tracePath('prefixAction'), 'Missing async prefixAction');
       floatRows(bytes64(block.prefixAction), 2, 81);
     } else {
       const baseRow = (triggerTick - 480) / publicationTicks;
       const window24 = executed.slice(baseRow, baseRow + 24);
       if (window24.length !== 24 || typeof block.historyAction !== 'string')
-        throw new InputError('/natura-1/historyAction', 'Missing or incomplete async history window');
+        throw new InputError(tracePath('historyAction'), 'Missing or incomplete async history window');
       checkHistoryRows(block.historyAction, window24, 2);
       if (typeof block.prefixAction !== 'string')
-        throw new InputError('/natura-1/prefixAction', 'Missing async prefixAction');
+        throw new InputError(tracePath('prefixAction'), 'Missing async prefixAction');
       floatRows(bytes64(block.prefixAction), 3, 81);
     }
     executed.push(...block.submitted);
     tick = end;
   }
   if (!trace.blocks.length || tick < horizon)
-    throw new InputError('/natura-1', 'Incomplete recorded session');
+    throw new InputError(tracePath(), 'Incomplete recorded session');
   return trace;
 }
 
@@ -118,7 +119,7 @@ export function readTrace(
   input: unknown,
   task: Pick<EpisodeSpec, 'prompt' | 'horizonTicks'>,
   spec: Workcell
-): Natura1Trace {
+): RemotePolicyTrace {
   if (
     !isObject(input) ||
     input.protocol !== 10 ||
@@ -127,9 +128,10 @@ export function readTrace(
     (input.sensor === 'head_rgb' && input.blockState === true) ||
     (input.mode !== undefined && input.mode !== 'sync' && input.mode !== 'async') ||
     (input.mode === 'async' && (input.sensor !== 'tcanvas_rgb' || input.blockState !== true)) ||
-    input.renderer !== 'ymir-studio@1' ||
+    !isPolicyRendererName(input.renderer) ||
     input.publicationTicks !== publicationTicks ||
-    input.geometrySha256 !== geometryHash ||
+    typeof input.geometrySha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(input.geometrySha256) ||
     input.prompt !== requirePrompt(task.prompt) ||
     (input.anchor !== 'initial_state' && input.anchor !== 'initial_command') ||
     typeof input.model !== 'string' ||
@@ -139,9 +141,9 @@ export function readTrace(
     input.sessionEnded !== true ||
     !Array.isArray(input.blocks)
   )
-    throw new InputError('/natura-1', 'Invalid Natura-1 session provenance');
+    throw new InputError(tracePath(), `Invalid ${brandLabel()} session provenance`);
   sessionId(BigInt(input.sessionId));
-  const trace = input as unknown as Natura1Trace,
+  const trace = input as unknown as RemotePolicyTrace,
     horizon = task.horizonTicks;
   if (trace.mode === 'async') return readAsyncTrace(trace, spec, horizon);
   // The profile that recorded the trace checks its own fields and rebuilds each block's schedule and targets.
@@ -152,7 +154,7 @@ export function readTrace(
     previous: number[][] | undefined;
   for (const [step, block] of trace.blocks.entries()) {
     if (!block || (step && tick + controller.wait(step) >= horizon))
-      throw new InputError('/natura-1/blocks', 'Invalid action or exposure schedule');
+      throw new InputError(tracePath('blocks'), 'Invalid action or exposure schedule');
     const action = floatRows(bytes64(block.action), 8, 81);
     const {
       start,
@@ -168,16 +170,16 @@ export function readTrace(
       !Array.isArray(block.frames) ||
       block.frames.length !== exposures.length
     )
-      throw new InputError('/natura-1/blocks', 'Invalid action or exposure schedule');
+      throw new InputError(tracePath('blocks'), 'Invalid action or exposure schedule');
     const expectedHeight = trace.sensor === 'tcanvas_rgb' ? 384 : 256;
     block.frames.forEach((frame, i) => {
-      if (frame?.tick !== exposures[i]) throw new InputError('/natura-1/frames', 'Mismatched exposure tick');
+      if (frame?.tick !== exposures[i]) throw new InputError(tracePath('frames'), 'Mismatched exposure tick');
       checkJpeg(bytes64(frame.jpeg), expectedHeight);
     });
     const count = publicationCount(start, end, offset);
     if (!admitted(block.submitted, dense.slice(0, count), spec))
       throw new InputError(
-        '/natura-1/submitted',
+        tracePath('submitted'),
         'Submitted target differs from the recorded action and profile'
       );
     if (previous) {
@@ -187,12 +189,12 @@ export function readTrace(
       checkHistoryRows(block.historyAction!, rows, strideOffset);
       if (trace.blockState) {
         if (typeof block.prefixAction !== 'string')
-          throw new InputError('/natura-1/prefixAction', 'Missing block_state prefixAction');
+          throw new InputError(tracePath('prefixAction'), 'Missing block_state prefixAction');
         floatRows(bytes64(block.prefixAction), 1, 81);
       } else if (block.prefixAction !== undefined)
-        throw new InputError('/natura-1/prefixAction', 'Unexpected prefixAction');
+        throw new InputError(tracePath('prefixAction'), 'Unexpected prefixAction');
     } else if (block.historyAction !== undefined || block.prefixAction !== undefined)
-      throw new InputError('/natura-1', 'Unexpected bootstrap history');
+      throw new InputError(tracePath(), 'Unexpected bootstrap history');
     previous = dense;
     exposures = controller.exposures(step, start);
     tick = end;
@@ -201,6 +203,6 @@ export function readTrace(
   // Joint PCHIP also admits a run that ended within its validated bootstrap wait or entry.
   if (!trace.blocks.length && trace.sensor === 'head_rgb') return trace;
   if (!trace.blocks.length || (tick < horizon && tick + controller.wait(trace.blocks.length) < horizon))
-    throw new InputError('/natura-1', 'Incomplete recorded session');
+    throw new InputError(tracePath(), 'Incomplete recorded session');
   return trace;
 }

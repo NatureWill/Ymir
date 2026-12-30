@@ -5,7 +5,7 @@ import type { Page } from 'playwright-core';
 import { inWorkbench } from '../src/host/browser';
 import { groundOf, localManifest, localPhysics, root } from '../src/host/local';
 import { isWithinReachZone, reachZoneOf } from '../src/scene/builder';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { canonical, policies } from '../src/sim/contract';
 import type { Dynamics } from '../src/physics/backend';
 import { compareRecording, readRecording } from '../src/sim/recording';
@@ -86,7 +86,7 @@ const results = await inWorkbench(async (page) => {
   // Evaluation runs the station's model policy, and the workbench offers no teacher. The policy row names the model
   // policy while it runs the evaluation, and Script debug puts its exit there instead.
   const modelPolicy = async () =>
-    (await page.locator('#policy').isVisible()) && (await page.locator('#natura-1-settings').isVisible());
+    (await page.locator('#policy').isVisible()) && (await page.locator('#remote-policy-settings').isVisible());
   assert.deepEqual(
     await page
       .locator('#policy button')
@@ -195,7 +195,7 @@ const results = await inWorkbench(async (page) => {
   await dropFile(await Bun.file(join(root, 'examples/push.actions.json')).json(), 'actions.json');
   await page.locator('#script-mode').waitFor();
   assert(await page.locator('#policy').isHidden());
-  assert(await page.locator('#natura-1-settings').isHidden());
+  assert(await page.locator('#remote-policy-settings').isHidden());
   await page.locator('#setup-hint').waitFor({ state: 'hidden' });
   await page.locator('#step').click();
   await page.waitForFunction(() => window.ymir!.state().sample.tick === 1);
@@ -690,7 +690,7 @@ const results = await inWorkbench(async (page) => {
   // Nothing judges the scene, so it opens without the model policy.
   await page.locator('#script-mode').waitFor();
   assert(await page.locator('#policy').isHidden());
-  assert(await page.locator('#natura-1-settings').isHidden());
+  assert(await page.locator('#remote-policy-settings').isHidden());
   await page.evaluate(() => window.ymir!.step((document.querySelector('#progress') as HTMLProgressElement).max));
   await page.waitForFunction(() => window.ymir!.state().done);
   assert.equal(await page.evaluate(() => window.ymir!.state().result.success), undefined);
@@ -699,7 +699,7 @@ const results = await inWorkbench(async (page) => {
   await page.locator('#reset').click();
   await page.waitForFunction(() => window.ymir!.state().sample.tick === 0);
   await page.locator('#script-mode').click();
-  await page.locator('#natura-1-settings').waitFor();
+  await page.locator('#remote-policy-settings').waitFor();
   assert(await modelPolicy());
   assert(await page.locator('#script-mode').isHidden());
   assert.equal(await page.evaluate(() => window.ymir!.state().result.task), 'one-block');
@@ -774,7 +774,7 @@ const extended = await inWorkbench(async (page) => {
   // The added task opens with the station's model policy, as the built-in tasks do.
   assert.equal(await page.locator('#policy [aria-pressed="true"]').getAttribute('data-value'), 'natura-1');
   assert.equal(await page.locator('#policy [data-value="teacher"]').count(), 0);
-  assert(await page.locator('#natura-1-settings').isVisible());
+  assert(await page.locator('#remote-policy-settings').isVisible());
   await page.locator('#language').click();
   assert.equal(await added.innerText(), '不要碰按钮\n按钮压入不超过 1 毫米');
   // The robot holds still through the task's own time limit, and the button stays up on its spring.
@@ -1062,7 +1062,7 @@ const saved = await inWorkbench(async (page) => {
   page.on('pageerror', (error) => errors.push(error.message));
   const holds = (n: number) => page.waitForFunction((n) => window.ymir!.state().sample.objectPoses.length === n, n);
   const modelPolicy = async () => {
-    await page.locator('#natura-1-settings').waitFor();
+    await page.locator('#remote-policy-settings').waitFor();
     assert(await page.locator('#policy').isVisible());
     assert(await page.locator('#script-mode').isHidden());
     assert.equal(await page.locator('#script-debug').isChecked(), false);
@@ -1091,7 +1091,7 @@ const saved = await inWorkbench(async (page) => {
   await modelPolicy();
   await page.locator('#script-debug').check();
   await page.locator('#script-mode').waitFor();
-  assert(await page.locator('#natura-1-settings').isHidden());
+  assert(await page.locator('#remote-policy-settings').isHidden());
   await page.locator('#script-mode').click();
   await modelPolicy();
   // A scene built under Script debug stays there.

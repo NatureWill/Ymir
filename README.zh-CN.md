@@ -42,7 +42,7 @@ bun run dev
 ```sh
 bun run sim configure --natura-1-origin "wss://your-natura-1-gateway.example" --key-file ~/.config/ymir/natura-1.key
 bun run sim models
-bun run sim run examples/natura-1-push.json --policy natura-1 --model natura-1-base --record artifacts/natura-1-push.json
+bun run sim run examples/remote-policy-push.json --policy natura-1 --model natura-1-base --record artifacts/natura-1-push.json
 ```
 
 2. **配置统一 OpenAI 兼容 VLM 端点并启用高层编排（`--orchestrate`）**：

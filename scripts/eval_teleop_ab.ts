@@ -29,7 +29,7 @@ async function main() {
     process.exit(2);
   }
   const rawTask = await Bun.file(resolve(taskFile)).json();
-  const spec = await localManifest(values.station ? readStation(values.station, installation) : undefined);
+  const spec = await localManifest(values.station ? readStation(values.station, installation()) : undefined);
   const task = resolveTask(rawTask, spec, sceneLoader(dirname(resolve(taskFile))));
   const seed = values.seed !== undefined ? Number(values.seed) : seedsOf(task)[0];
   const taskName = typeof rawTask?.name === 'string' ? rawTask.name : taskFile;

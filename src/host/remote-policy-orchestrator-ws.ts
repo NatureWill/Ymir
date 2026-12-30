@@ -1,16 +1,16 @@
 import type { ServerWebSocket } from 'bun';
 import {
-  runPiNatura1Orchestrator,
+  runPiRemotePolicyOrchestrator,
   type OrchestratorSceneObject,
-  type PiNatura1OrchestratorReport,
-} from '../agent/natura-1-orchestrator';
+  type PiRemotePolicyOrchestratorReport,
+} from '../agent/remote-policy-orchestrator';
 import {
   isOrchestratorInstructionStyle,
   type OrchestratorInstructionStyle,
   type SubtaskExecutionOutcome,
   type TemporalFrameSample,
   type VerifierVerdict,
-} from '../policy/natura-1/orchestrator';
+} from '../policy/remote-policy/orchestrator';
 import { isObject } from '../sim/contract';
 import {
   isAgentReasoningLevel,
@@ -21,8 +21,8 @@ import {
 } from '../vlm/config';
 import { listVlmModels, resolveConfigSecret, savedVlmConfig, type ServerVlmConfig } from './vlm';
 
-export interface Natura1OrchestrateWsData {
-  kind: 'natura-1-orchestrate';
+export interface RemotePolicyOrchestrateWsData {
+  kind: 'remote-policy-orchestrate';
   sessionId: string;
 }
 
@@ -32,7 +32,7 @@ interface PendingBrowserCall {
 }
 
 interface ActiveOrchestrateSession {
-  ws: ServerWebSocket<Natura1OrchestrateWsData>;
+  ws: ServerWebSocket<RemotePolicyOrchestrateWsData>;
   abort: AbortController;
   pending: Map<string, PendingBrowserCall>;
   activeVerify?: (req: {
@@ -42,12 +42,12 @@ interface ActiveOrchestrateSession {
   closed: boolean;
 }
 
-export function createNatura1OrchestrateHub(options: { serverVlm?: ServerVlmConfig; fetcher?: typeof fetch }) {
-  const sessions = new Map<ServerWebSocket<Natura1OrchestrateWsData>, ActiveOrchestrateSession>();
+export function createRemotePolicyOrchestrateHub(options: { serverVlm?: ServerVlmConfig; fetcher?: typeof fetch }) {
+  const sessions = new Map<ServerWebSocket<RemotePolicyOrchestrateWsData>, ActiveOrchestrateSession>();
   const fetcher = options.fetcher ?? fetch;
   const serverVlm = options.serverVlm;
 
-  const sendJson = (ws: ServerWebSocket<Natura1OrchestrateWsData>, payload: unknown) => {
+  const sendJson = (ws: ServerWebSocket<RemotePolicyOrchestrateWsData>, payload: unknown) => {
     try {
       ws.send(JSON.stringify(payload));
     } catch {}
@@ -153,7 +153,7 @@ export function createNatura1OrchestrateHub(options: { serverVlm?: ServerVlmConf
     const listed = await listVlmModels(baseUrl, apiKey, session.abort.signal, fetcher).catch(() => undefined);
     const modelEntry = listed?.find((m) => m.id === modelId);
 
-    const report: PiNatura1OrchestratorReport = await runPiNatura1Orchestrator({
+    const report: PiRemotePolicyOrchestratorReport = await runPiRemotePolicyOrchestrator({
       baseUrl,
       modelId,
       apiKey,
@@ -206,7 +206,7 @@ export function createNatura1OrchestrateHub(options: { serverVlm?: ServerVlmConf
   };
 
   return {
-    open(ws: ServerWebSocket<Natura1OrchestrateWsData>) {
+    open(ws: ServerWebSocket<RemotePolicyOrchestrateWsData>) {
       const session: ActiveOrchestrateSession = {
         ws,
         abort: new AbortController(),
@@ -216,7 +216,7 @@ export function createNatura1OrchestrateHub(options: { serverVlm?: ServerVlmConf
       sessions.set(ws, session);
     },
 
-    message(ws: ServerWebSocket<Natura1OrchestrateWsData>, raw: string | Buffer) {
+    message(ws: ServerWebSocket<RemotePolicyOrchestrateWsData>, raw: string | Buffer) {
       const session = sessions.get(ws);
       if (!session || session.closed || typeof raw !== 'string') return;
       let msg: Record<string, unknown>;
@@ -280,7 +280,7 @@ export function createNatura1OrchestrateHub(options: { serverVlm?: ServerVlmConf
       }
     },
 
-    close(ws: ServerWebSocket<Natura1OrchestrateWsData>) {
+    close(ws: ServerWebSocket<RemotePolicyOrchestrateWsData>) {
       const session = sessions.get(ws);
       if (session) cleanup(session);
     },

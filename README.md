@@ -22,7 +22,7 @@ A recording (`ymir-episode@1`) captures issued actions, sampled state, contact t
 | [`src/task`](src/task) | Bun and Worker | Task resolution, seeded episode assembly, built-in teachers, 600 Hz [RT kernel](src/task/manipulation/kernel.ts), [posture refraction](src/task/manipulation/posture.ts), and shared [TeleopRuntime](src/task/manipulation/runtime.ts). |
 | [`src/physics`](src/physics) | Bun and Worker | Physics adapter (`mujoco-wasm` default, `mujoco-native` sidecar alongside Bun) and glove-grip contact presets (`high` by default on `mujoco-wasm`). |
 | [`src/robot`](src/robot) | Bun and Worker | ROKAE arm and Wuji Hand 2.1 executors (admission projector and 30 Hz / 250 Hz stream trackers). |
-| [`src/policy/natura-1`](src/policy/natura-1) | Bun and Browser | **Natura-1** session coordinator, PCHIP and T-Canvas `448×384` Sync / Dual-Phase Async controllers, temporal subtask runner, wire codec, transport, and trace validation. |
+| [`src/policy/remote-policy`](src/policy/remote-policy) | Bun and Browser | Remote policy (**Natura-1** by default) session coordinator, brand and controller-profile registry, PCHIP and T-Canvas `448×384` Sync / Dual-Phase Async controllers, temporal subtask runner, wire codec, transport, and trace validation. |
 | [`src/agent`](src/agent) | Bun and Browser | Shared 4 System-0 tools (`observe`, `compile`, `exec`, `control`), MCP Streamable HTTP server & control lease, Pi teleop extension, and Pi high-level VLM orchestrator for Natura-1. |
 | [`src/vlm`](src/vlm) | Bun and Browser | Unified OpenAI-compatible VLM configuration, model discovery, role routing (`agent`, `scene`, `rewrite`), scene composer, and first-frame visual prompt rewriter. |
 | [`src/web`](src/web) | Chromium | Workbench UI, floating Task & Scene Builder dock, unified `Live`/`Stage` remote, Agent workspace, Natura-1 orchestrator timeline, Three.js Orbit/Head/Wrist views, and Web Worker. |
@@ -106,7 +106,7 @@ Configure the remote **Natura-1** WebSocket gateway once with a local Bearer key
 ```sh
 bun run sim configure --natura-1-origin "wss://your-natura-1-gateway.example" --key-file ~/.config/ymir/natura-1.key
 bun run sim models
-bun run sim run examples/natura-1-push.json --policy natura-1 --model natura-1-base --record artifacts/natura-1-push.json
+bun run sim run examples/remote-policy-push.json --policy natura-1 --model natura-1-base --record artifacts/natura-1-push.json
 bun run sim replay artifacts/natura-1-push.json
 ```
 
@@ -126,7 +126,7 @@ Add `--orchestrate` to `sim run` or `sim batch` (or enable **VLM orchestrator** 
 ```sh
 bun run sim run examples/stack-three.json --policy natura-1 --model natura-1-tcanvas \
   --orchestrate --record artifacts/orchestrated-stack.json
-bun run sim batch examples/natura-1-push.json --policy natura-1 --model natura-1-tcanvas \
+bun run sim batch examples/remote-policy-push.json --policy natura-1 --model natura-1-tcanvas \
   --jobs 4 --out artifacts/natura-1-batch
 ```
 

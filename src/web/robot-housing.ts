@@ -1,7 +1,8 @@
 import * as T from 'three';
 
-// The decorative exterior the operator view always shows: the N001 shell, its camera visor and the wordmark on its
-// chest. Physics and the sensor cameras never see it. The files and where they come from are in assets/housing.
+// The decorative exterior of the operator view: a shell, its camera visor and the wordmark on its chest, by the name
+// of the asset a workcell profile states. Physics and the sensor cameras never see it. The files and where they come
+// from are in the `housing` directory the build serves.
 interface Slice {
   offset: number;
   count: number;
@@ -39,18 +40,18 @@ const finishes: Record<string, [color: [number, number, number], roughness: numb
   Gemini336Dot: [[0.08, 0.09, 0.12], 0.35, 0.35],
 };
 
-// Downloads the shell, which every view of the page is built from.
-export async function loadHousing(): Promise<Shell> {
+// Downloads the shell of the named asset, which every view of the page is built from.
+export async function loadHousing(asset: string): Promise<Shell> {
   const file = async (name: string) => {
     const response = await fetch('./housing/' + name);
     if (!response.ok) throw new Error(`Unable to load housing/${name} (${response.status})`);
     return response;
   };
   const [{ parts }, data, wordmark] = await Promise.all([
-    file('n001-shell.json').then((r) => r.json() as Promise<{ parts: Part[] }>),
-    file('n001-shell.bin').then((r) => r.arrayBuffer()),
-    new T.ImageLoader().loadAsync('./housing/n001-chest-logo.png').catch(() => {
-      throw new Error('Unable to load housing/n001-chest-logo.png');
+    file(`${asset}-shell.json`).then((r) => r.json() as Promise<{ parts: Part[] }>),
+    file(`${asset}-shell.bin`).then((r) => r.arrayBuffer()),
+    new T.ImageLoader().loadAsync(`./housing/${asset}-chest-logo.png`).catch(() => {
+      throw new Error(`Unable to load housing/${asset}-chest-logo.png`);
     }),
   ]);
   return { parts, data, wordmark };
@@ -63,7 +64,8 @@ export function robotHousing({ parts, data, wordmark }: Shell): T.Group {
   const material = (name: string) => {
     let made = materials.get(name);
     if (!made) {
-      const [color, roughness, metalness] = finishes[name];
+      // A material the table above does not name is finished as the shell.
+      const [color, roughness, metalness] = finishes[name] ?? finishes.ShellMatteWhite;
       made = new T.MeshStandardMaterial({ color: new T.Color(...color), roughness, metalness });
       if (name === 'ShellMatteWhiteLogo') {
         // The front's coordinates place the unit square on the chest. Clamping carries the image's white edge over

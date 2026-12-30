@@ -1,3 +1,4 @@
+import { brandLabel } from './registry';
 import { maxWireBytes, pack, unpack } from './wire';
 
 export async function dial(factory: () => WebSocket, signal: AbortSignal, retry503 = false) {
@@ -18,9 +19,9 @@ export async function dial(factory: () => WebSocket, signal: AbortSignal, retry5
           ws.close();
           reject(reason);
         };
-        const abort = () => fail(new Error('Natura-1 connection cancelled'));
+        const abort = () => fail(new Error(`${brandLabel()} connection cancelled`));
         const timer = setTimeout(
-          () => fail(new Error('Natura-1 handshake timed out')),
+          () => fail(new Error(`${brandLabel()} handshake timed out`)),
           Math.min(15_000, deadline - Date.now())
         );
         signal.addEventListener('abort', abort, { once: true });
@@ -30,22 +31,22 @@ export async function dial(factory: () => WebSocket, signal: AbortSignal, retry5
         };
         ws.onerror = (event) => {
           const status = /status code: (\d{3})\b/.exec((event as ErrorEvent).message ?? '')?.[1];
-          fail(new Error(status ? 'Natura-1 handshake HTTP ' + status : 'Natura-1 connection failed'));
+          fail(new Error(status ? `${brandLabel()} handshake HTTP ` + status : `${brandLabel()} connection failed`));
         };
-        ws.onclose = () => fail(new Error('Natura-1 closed before metadata'));
+        ws.onclose = () => fail(new Error(`${brandLabel()} closed before metadata`));
       });
     } catch (error) {
       if (
         !retry503 ||
         !(error instanceof Error) ||
-        error.message !== 'Natura-1 handshake HTTP 503' ||
+        error.message !== `${brandLabel()} handshake HTTP 503` ||
         Date.now() + 5000 >= deadline
       )
         throw error;
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           clearTimeout(timer);
-          reject(new Error('Natura-1 connection cancelled'));
+          reject(new Error(`${brandLabel()} connection cancelled`));
         };
         const timer = setTimeout(() => {
           signal.removeEventListener('abort', abort);
@@ -84,19 +85,19 @@ export class SocketExchange implements Exchange {
       const receivedAt = performance.now();
       try {
         if (!this.pending || !(data instanceof ArrayBuffer) || data.byteLength > maxWireBytes)
-          throw new Error('Unexpected Natura-1 WebSocket frame');
+          throw new Error(`Unexpected ${brandLabel()} WebSocket frame`);
         this.pending.resolve({ message: unpack(new Uint8Array(data)), receivedAt });
       } catch (error) {
         fail(error as Error);
       }
     };
     socket.onclose = (e) =>
-      fail(new Error('Natura-1 disconnected (' + e.code + ')' + (e.reason ? ' ' + e.reason : '')));
-    socket.onerror = () => fail(new Error('Natura-1 connection failed'));
+      fail(new Error(`${brandLabel()} disconnected (` + e.code + ')' + (e.reason ? ' ' + e.reason : '')));
+    socket.onerror = () => fail(new Error(`${brandLabel()} connection failed`));
   }
   private receive(timeout: number): Promise<ReceivedFrame> {
     if (this.fault) return Promise.reject(this.fault);
-    if (this.pending) throw new Error('Concurrent Natura-1 request');
+    if (this.pending) throw new Error(`Concurrent ${brandLabel()} request`);
     return new Promise((resolve, reject) => {
       const clear = () => {
         clearTimeout(timer);
@@ -104,7 +105,7 @@ export class SocketExchange implements Exchange {
       };
       const timer = setTimeout(() => {
         clear();
-        this.fault = new Error('Natura-1 reply timed out');
+        this.fault = new Error(`${brandLabel()} reply timed out`);
         reject(this.fault);
       }, timeout);
       this.pending = {
@@ -121,7 +122,7 @@ export class SocketExchange implements Exchange {
   }
   async ask(message: Record<string, unknown>, onRoundTrip?: (ms: number) => void) {
     if (this.fault) throw this.fault;
-    if (this.socket.readyState !== WebSocket.OPEN) throw new Error('Natura-1 is disconnected');
+    if (this.socket.readyState !== WebSocket.OPEN) throw new Error(`${brandLabel()} is disconnected`);
     const bytes = pack(message);
     const reply = this.receive(90_000);
     const sentAt = performance.now();
@@ -136,7 +137,7 @@ export class SocketExchange implements Exchange {
   }
   close() {
     this.socket.onclose = this.socket.onerror = this.socket.onmessage = null;
-    this.pending?.reject(new Error('Natura-1 connection closed'));
+    this.pending?.reject(new Error(`${brandLabel()} connection closed`));
     this.socket.close(1000);
   }
 }

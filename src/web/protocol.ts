@@ -17,7 +17,7 @@ import type {
   TeleopState,
 } from '../task/teleop';
 import type { TeacherPhase } from '../task/teachers/teacher';
-import type { compareRecording, Natura1Trace, Recording, Result, Sample } from '../sim/recording';
+import type { compareRecording, RemotePolicyTrace, Recording, Result, Sample } from '../sim/recording';
 
 import type { Geometry } from '../render/geometry';
 export type { Finish, Geometry, Shape, Skin, Surface, Texture } from '../render/geometry';
@@ -76,7 +76,7 @@ export interface Session {
   policy: PolicyProfile;
   // The engine a recording names when it ran on another engine. The workbench then plays its samples back.
   physics?: Backend;
-  // Ticks at which a recorded Natura-1 run started its entry move and each action block.
+  // Ticks at which a recorded model policy run started its entry move and each action block.
   marks?: number[];
 }
 export type HandPreview = Omit<ReturnType<TeleopController['preview']>, 'command'> & {
@@ -108,7 +108,7 @@ export type Request =
       input: unknown;
       seed?: number;
       // Without a policy the robot plays `actions`, or holds still.
-      policy?: 'teacher' | 'natura-1' | 'teleop';
+      policy?: 'teacher' | 'remote-policy' | 'teleop';
       teacherStyle?: TeacherStyle;
       workspace?: WorkspaceMode;
       actions?: Command[];
@@ -118,7 +118,7 @@ export type Request =
     }
   | { type: 'workspace'; mode: WorkspaceMode }
   | { type: 'reset' | 'play' | 'pause' }
-  | { type: 'record'; natura1?: Natura1Trace; partial?: boolean; asActions?: boolean }
+  | { type: 'record'; trace?: RemotePolicyTrace; partial?: boolean; asActions?: boolean }
   | { type: 'append'; commands: Command[]; until: number }
   | { type: 'step'; ticks: number }
   | { type: 'target'; command: Command }

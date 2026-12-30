@@ -1,4 +1,4 @@
-"""Compile the articulated ROKAE-Wuji workcell for native and WASM MuJoCo."""
+"""Compile the articulated workcell of a workcell profile for native and WASM MuJoCo."""
 
 import argparse
 import copy
@@ -35,14 +35,19 @@ from scipy.spatial.transform import Rotation
 ROOT = Path(__file__).resolve().parents[1]
 HZ = 600
 OPTICAL = "head_camera_color_optical_frame"
-WORKCELL = ROOT / "assets/workcell.json"
-# Arm and hand servo, control-limit and stream-tracker settings and the arms' home, each group with its source.
-ROBOT = ROOT / "assets/robot.json"
-# The upstream component notices of the arms, hands and head camera, one directory each.
-NOTICES = ROOT / "assets/hardware/notices"
-# The frozen Natura-1 training geometry, a controller asset.
-NATURA1_TRAINING = ROOT / "assets/controllers/natura-1-training.json"
-NATURA1_TRAINING_SHA256 = "b79a578beccccae0a23616c5a479b236d5856d700e904efc08f73900d4244d7e"
+# The repository's files that a profile or a robot description may name without a directory of its own.
+ASSETS = ROOT / "assets"
+# The repository's workcell profiles, one directory each with a profile.json, and the file that names the default.
+WORKCELLS = ROOT / "workcells"
+STATION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+LOOK_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+HOUSING_MODES = ("always", "toggle", "off")
+# The robot description inside a hardware archive, unless its profile names another.
+DEFAULT_URDF = "urdf/dex_rokae_wuji_v2_head.urdf"
+# The remote policy's frozen training geometry as a prepared workcell holds it.
+TRAINING_GEOMETRY = "training-geometry.json"
+# Precomputed convex pieces of collision meshes: a file of this family holds them.
+HULLS_FORMAT = re.compile(r"ymir-[a-z0-9-]+@1")
 # The free objects a task can place, one file each. Objects a task omits wait out of the scene.
 CATALOG = ROOT / "assets/objects"
 OBJECT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -104,9 +109,153 @@ def check_fields(value, shape, path, field=""):
     raise ValueError(f"Invalid {where}: expected {expected}")
 
 
-def read_workcell(path=WORKCELL):
-    """The installation file. main() checks the stations."""
-    return json.loads(path.read_text())
+def profile_directories():
+    """Where a profile is looked up by its name: the directories YMIR_WORKCELL_PROFILES_DIR lists, separated by
+    colons, then the repository's own."""
+    stated = [Path(d) for d in os.environ.get("YMIR_WORKCELL_PROFILES_DIR", "").split(":") if d]
+    return [*stated, WORKCELLS]
+
+
+def profile_path(reference=None):
+    """The profile.json a name or a path states. Without one it is the profile YMIR_WORKCELL_PROFILE names, or the
+    repository's default. A name is looked up in the profile directories, and a path may name the profile's
+    directory."""
+    reference = str(
+        reference
+        or os.environ.get("YMIR_WORKCELL_PROFILE")
+        or json.loads((WORKCELLS / "default.json").read_text())["profile"]
+    )
+    if "/" in reference or reference.endswith(".json"):
+        path = Path(reference).expanduser().resolve()
+        path = path / "profile.json" if path.is_dir() else path
+        if not path.is_file():
+            raise ValueError(f"Missing workcell profile {path}")
+        return path
+    for directory in profile_directories():
+        path = directory / reference / "profile.json"
+        if path.is_file():
+            return path.resolve()
+    searched = ", ".join(str(d) for d in profile_directories())
+    raise ValueError(f"Unknown workcell profile {reference}. Searched {searched}")
+
+
+def resolve_asset(stated, roots):
+    """A file a profile or a robot description names: beside the first of `roots` that holds it."""
+    for root in roots:
+        if (root / stated).exists():
+            return (root / stated).resolve()
+    raise ValueError(f"Missing {stated}. Searched {', '.join(str(r) for r in roots)}")
+
+
+def read_stations(value, path):
+    """A profile's stations, each a mount height and optionally the controller profile and the machine it stands
+    for."""
+    valid = (
+        isinstance(value, dict)
+        and bool(value)
+        and all(
+            isinstance(name, str)
+            and STATION_NAME.fullmatch(name)
+            and isinstance(s, dict)
+            and {"mountHeightM"} <= set(s) <= {"mountHeightM", "controller", "machineId"}
+            and type(s["mountHeightM"]) in (int, float)
+            and isfinite(s["mountHeightM"])
+            and s["mountHeightM"] >= 0
+            and all(isinstance(s[key], str) and s[key] for key in ("controller", "machineId") if key in s)
+            for name, s in value.items()
+        )
+    )
+    if not valid:
+        raise ValueError(f"Invalid stations in {path}: expected named stations, each with a mountHeightM")
+    return value
+
+
+def read_profile(reference=None):
+    """A workcell profile, checked where it enters the build: what stands in for one robot installation as data. It
+    names the hardware archive and the robot description, and states the installation's scene, object library and
+    stations with the defaults a host opens them with. A path in it starts from the profile's own directory.
+
+    Returns the profile with `path` and `directory`, the files it names resolved, and `installation`: what the hosts
+    read of it."""
+    path = profile_path(reference)
+    directory = path.parent
+    profile = json.loads(path.read_text())
+    text = (lambda v: isinstance(v, str) and bool(v), "a non-empty string")
+    digest = (lambda v: isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) is not None, "a SHA-256 digest")
+    shape = {
+        "name": (lambda v: v == directory.name, "the name of the profile's directory"),
+        "id": text,
+        "archive": text,
+        "archiveSha256": digest,
+        "robot": text,
+        "notices": text,
+        "scene": (lambda v: isinstance(v, str) and SCENE_NAME.fullmatch(v) is not None, "the name of a scene"),
+        "library": text,
+        "stations": (lambda v: isinstance(v, (str, dict)) and bool(v), "the stations, or the file that holds them"),
+    }
+    optional = {
+        "archiveUrl": (lambda v: isinstance(v, str) and v.startswith("https://"), "an https URL"),
+        "urdf": (lambda v: isinstance(v, str) and MEMBER.fullmatch(v) is not None, "a path inside the archive"),
+        "drawnParts": text,
+        "trainingGeometry": text,
+        "trainingGeometrySha256": digest,
+        "defaultStation": text,
+        "defaultGloveGrip": text,
+        "tableLook": (lambda v: isinstance(v, str) and LOOK_NAME.fullmatch(v) is not None, "the name of a look"),
+        "housing": (
+            lambda v: isinstance(v, dict)
+            and {"mode"} <= set(v) <= {"mode", "asset"}
+            and v["mode"] in HOUSING_MODES
+            and ("asset" not in v or (isinstance(v["asset"], str) and LOOK_NAME.fullmatch(v["asset"]) is not None)),
+            "a mode of " + ", ".join(HOUSING_MODES) + " and optionally the asset's name",
+        ),
+        "torsoCollision": (lambda v: isinstance(v, bool), "true or false"),
+        "sourceRevision": text,
+    }
+    shape.update({key: test for key, test in optional.items() if key in profile})
+    check_fields(profile, shape, path)
+    if ("trainingGeometry" in profile) != ("trainingGeometrySha256" in profile):
+        raise ValueError(f"Invalid {path}: expected trainingGeometry and trainingGeometrySha256 together")
+    stations = profile["stations"]
+    if isinstance(stations, str):
+        stations = json.loads(resolve_asset(stations, [directory]).read_text())
+    stations = read_stations(stations, path)
+    default = profile.get("defaultStation", "nominal")
+    if default not in stations:
+        raise ValueError(f"Invalid {path}: expected the station {default} among {', '.join(stations)}")
+    roots = [directory, ASSETS]
+    return {
+        **profile,
+        "path": path,
+        "directory": directory,
+        "stations": stations,
+        "defaultStation": default,
+        # The archive may be absent where the profile states a URL to fetch it from.
+        "archive": (directory / profile["archive"]).resolve(),
+        "robot": resolve_asset(profile["robot"], roots),
+        "notices": resolve_asset(profile["notices"], roots),
+        **({"drawnParts": resolve_asset(profile["drawnParts"], roots)} if "drawnParts" in profile else {}),
+        **(
+            {"trainingGeometry": resolve_asset(profile["trainingGeometry"], roots)}
+            if "trainingGeometry" in profile
+            else {}
+        ),
+        "urdf": profile.get("urdf", DEFAULT_URDF),
+        "torsoCollision": profile.get("torsoCollision", False),
+        "installation": {
+            "id": profile["id"],
+            "archiveSha256": profile["archiveSha256"],
+            "scene": profile["scene"],
+            "library": profile["library"],
+            "stations": stations,
+            "defaultStation": default,
+            **{
+                key: profile[key]
+                for key in ("defaultGloveGrip", "tableLook", "housing", "trainingGeometrySha256")
+                if key in profile
+            },
+        },
+    }
 
 
 def read_ground(path=SCENES / f"{DEFAULT_ENVIRONMENT}.json"):
@@ -222,8 +371,12 @@ def environment_bodies(environment):
     return [body]
 
 
-def read_robot(path=ROBOT):
-    """The arm and hand settings, checked where they enter the build. Arm lists run J1-J7."""
+def read_robot(path=None):
+    """The arm and hand settings of a robot description, checked where they enter the build: the active profile's
+    unless a path is given. Arm lists run J1-J7. A description may also state workspace and soft limits of the arm
+    joints, precomputed convex pieces and the contact of the hands' collision meshes, and the calibrated wrist
+    cameras with the composite observation drawn from them."""
+    path = Path(path) if path is not None else read_profile()["robot"]
     text = (lambda v: isinstance(v, str) and bool(v), "a non-empty string")
     positive = (lambda v: numbers([v], 1, True), "a positive number")
     joints = (lambda v: numbers(v, 7, True), "seven positive numbers")
@@ -304,6 +457,61 @@ def read_robot(path=ROBOT):
             },
         },
     }
+    robot = json.loads(path.read_text())
+    # What a description may state beside the settings every robot has.
+    bounds = (
+        lambda v: isinstance(v, list)
+        and len(v) == 7
+        and all(pair is None or (numbers(pair, 2) and pair[0] < pair[1]) for pair in v),
+        "seven [lower, upper] pairs, or null for a joint without one",
+    )
+    group = lambda holder, key: holder.get(key, {}) if isinstance(holder, dict) and isinstance(holder.get(key), dict) else {}  # noqa: E731
+    for key in ("workspaceJointLimitsDeg", "softAvoidanceStartDeg"):
+        if key in group(group(robot, "arm"), "controlLimits"):
+            shape["arm"]["controlLimits"][key] = bounds
+    hand_stated = group(robot, "hand")
+    robot = robot if isinstance(robot, dict) else {}
+    if "collisionHulls" in hand_stated:
+        shape["hand"]["collisionHulls"] = {"source": text, "hulls": text}
+    if "fingertipContact" in hand_stated:
+        shape["hand"]["fingertipContact"] = {
+            "source": text,
+            "solref": (lambda v: numbers(v, 2), "a time constant and a damping ratio"),
+            "solimp": (lambda v: numbers(v, 3, True), "three positive numbers"),
+        }
+    pixels = (lambda v: type(v) is int and v > 0, "a positive number of pixels")
+    rows = (lambda v: type(v) is int and v >= 0, "a number of rows")
+    size = (lambda v: isinstance(v, list) and len(v) == 2 and all(pixels[0](x) for x in v), "a width and a height in pixels")
+    if "wristCameras" in robot:
+        camera = {
+            "body": text,
+            "focalLengthPx": (lambda v: numbers(v, 2, True), "a horizontal and a vertical focal length in pixels"),
+            "bodyFromCamera": (
+                lambda v: numbers(v, 16) and v[12:] == [0, 0, 0, 1],
+                "a row-major 4 x 4 transform",
+            ),
+        }
+        shape["wristCameras"] = {
+            "source": text,
+            "imageSize": size,
+            "left": camera,
+            "right": camera,
+            "hiddenParts": (lambda v: isinstance(v, list) and all(text[0](x) for x in v), "substrings of part names"),
+        }
+    if "tcanvas" in robot:
+        shape["tcanvas"] = {
+            "source": text,
+            "width": pixels,
+            "height": pixels,
+            "head": {
+                "imageSize": size,
+                "focalLengthPx": (lambda v: numbers([v], 1, True), "a focal length in pixels"),
+                "height": pixels,
+                "fittedHeight": pixels,
+                "padY": rows,
+            },
+            "wrist": {"width": pixels, "fittedHeight": pixels, "padY": rows},
+        }
     unit = (lambda v: numbers([v], 1) and 0 <= v <= 1, "a number from 0 to 1")
     shape["finishes"] = {
         "source": text,
@@ -313,15 +521,16 @@ def read_robot(path=ROBOT):
                 and bool(v)
                 and all(
                     isinstance(kind, dict)
-                    and {"roughness", "metallic"} <= set(kind) <= {"color", "roughness", "metallic", "normalMap"}
+                    and {"roughness", "metallic"} <= set(kind) <= {"color", "roughness", "metallic", "normalMap", "map"}
                     and unit[0](kind["roughness"])
                     and unit[0](kind["metallic"])
                     and ("color" not in kind or (isinstance(kind["color"], str) and re.fullmatch("#[0-9a-f]{6}", kind["color"])))
                     and text[0](kind.get("normalMap", "none"))
+                    and text[0](kind.get("map", "none"))
                     for kind in v.values()
                 )
             ),
-            "named finishes, each a roughness and a metallic from 0 to 1, an optional #rrggbb color and an optional normalMap",
+            "named finishes, each a roughness and a metallic from 0 to 1, an optional #rrggbb color, an optional normalMap and an optional map",
         ),
         "parts": (
             lambda v: isinstance(v, list)
@@ -337,14 +546,23 @@ def read_robot(path=ROBOT):
             "named image files",
         ),
     }
-    robot = json.loads(path.read_text())
     check_fields(robot, shape, path)
     for pattern, kind in robot["finishes"]["parts"]:
         if kind not in robot["finishes"]["kinds"]:
             raise ValueError(f"Invalid finishes.parts in {path.name}: {pattern} names an unknown finish {kind}")
     for name, kind in robot["finishes"]["kinds"].items():
-        if "normalMap" in kind and kind["normalMap"] not in robot["drawn"]["maps"]:
-            raise ValueError(f"Invalid finishes.kinds in {path.name}: {name} names an unknown map {kind['normalMap']}")
+        for key in ("normalMap", "map"):
+            if key in kind and kind[key] not in robot["drawn"]["maps"]:
+                raise ValueError(f"Invalid finishes.kinds in {path.name}: {name} names an unknown map {kind[key]}")
+    canvas = robot.get("tcanvas")
+    if canvas is not None:
+        head, wrist = canvas["head"], canvas["wrist"]
+        if (
+            head["padY"] + head["fittedHeight"] > head["height"]
+            or head["height"] + wrist["padY"] + wrist["fittedHeight"] > canvas["height"]
+            or 2 * wrist["width"] > canvas["width"]
+        ):
+            raise ValueError(f"Invalid tcanvas in {path.name}: expected the head band and the wrist row within the canvas")
     return robot
 
 
@@ -367,7 +585,7 @@ def read_map(path):
 DRAWN_FORMAT = "ymir-drawn@1"
 
 
-def read_drawn(stated, root=ROOT / "assets"):
+def read_drawn(stated, root=ASSETS):
     """What is drawn of the robot beyond the visuals of its description, checked where it enters the build: the file
     scripts/build_drawn_parts.py writes, and the images the finishes name.
 
@@ -376,7 +594,8 @@ def read_drawn(stated, root=ROOT / "assets"):
     and `covers` names the geoms that lie under the skin and are not drawn. A part is a rigid mesh in the frame of the
     body whose geom it rides `on`. The file gives no pose in the frame of a drawn geom: MuJoCo lays that frame along the
     principal axes of the simplified mesh, and the simplification differs between machines."""
-    path = root / stated["parts"]
+    roots = [Path(r) for r in root] if isinstance(root, (list, tuple)) else [Path(root)]
+    path = resolve_asset(stated["parts"], roots)
     fields = {
         "skin": {"bones", "bind", "covers", "vertices", "normals", "uvs", "faces", "influences", "weights"},
         "part": {"on", "vertices", "normals", "faces"},
@@ -439,7 +658,7 @@ def read_drawn(stated, root=ROOT / "assets"):
     broken += [name for name, item in groups["part"].items() if not mesh(name, item, "part")]
     if not numbered or broken or set(groups["skin"]) & set(groups["part"]):
         raise ValueError(f"Invalid drawn parts in {path.name}: expected a pose and whole skins and parts, not {broken or 'this'}")
-    maps = {name: read_map(root / file) for name, file in stated["maps"].items()}
+    maps = {name: read_map(resolve_asset(file, roots)) for name, file in stated["maps"].items()}
     return {"skins": groups["skin"], "parts": groups["part"], "pose": pose, "maps": maps}
 
 
@@ -2111,6 +2330,39 @@ def object_bounds(model, name, turn=np.eye(3)):
     return [low.tolist(), high.tolist()]
 
 
+def read_hulls(path):
+    """Precomputed convex pieces of collision meshes: for the mesh file of each SHA-256 digest, the points of each
+    piece in the mesh's frame, in order. The file is an .npz that states its format, with one array `hull/<digest>/<k>`
+    of points per piece. The build reads the pieces and never computes them, so a package is the same on every
+    machine."""
+    pieces = {}
+    with np.load(path, allow_pickle=False) as file:
+        found = str(file["format"]) if "format" in file.files else "a file that states no format"
+        if not HULLS_FORMAT.fullmatch(found):
+            raise ValueError(f"Invalid convex pieces in {path.name}: expected a ymir hull format, not {found}")
+        for key in file.files:
+            if key in ("format", "metadata"):
+                continue
+            kind, _, rest = key.partition("/")
+            digest, _, index = rest.partition("/")
+            points = file[key]
+            if (
+                kind != "hull"
+                or not re.fullmatch("[0-9a-f]{64}", digest)
+                or not index.isdigit()
+                or points.ndim != 2
+                or points.shape[1] != 3
+                or len(points) < 4
+                or not np.isfinite(points).all()
+            ):
+                raise ValueError(f"Invalid convex pieces in {path.name}: unexpected {key}")
+            pieces.setdefault(digest, {})[int(index)] = points.astype(np.float64)
+    for digest, found in pieces.items():
+        if sorted(found) != list(range(len(found))):
+            raise ValueError(f"Invalid convex pieces in {path.name}: the pieces of {digest} are not numbered from 0")
+    return {digest: [found[k] for k in range(len(found))] for digest, found in pieces.items()}
+
+
 def prepare_stl(content, reference):
     """One binary STL as a drawn mesh of fewer triangles and as the convex hull that collides."""
     (count,) = struct.unpack_from("<I", content, 80)
@@ -2133,9 +2385,12 @@ def prepare_stl(content, reference):
     return encode_stl(visual_points, visual_faces), encode_stl(points, hull_faces)
 
 
-def prepare_meshes(source, assembly, urdf):
+def prepare_meshes(source, assembly, urdf, hulls=None):
+    """The meshes the description names, each as the mesh that is drawn and the convex hull that collides. A mesh
+    that `hulls` holds convex pieces of collides as those pieces instead, one collision per piece. Returns the files,
+    the digests of their sources, and for each file of a piece the file of the whole mesh's hull, its cover."""
     assets, originals = {}, {}
-    names = {}
+    names, split, covers = {}, {}, {}
     for reference in sorted({m.attrib["filename"] for m in source.findall(".//mesh")}):
         path = (urdf.parent / reference).resolve()
         if not path.is_relative_to(assembly / "assets"):
@@ -2147,10 +2402,32 @@ def prepare_meshes(source, assembly, urdf):
         content = path.read_bytes()
         originals[relative] = sha256(content).hexdigest()
         assets["visual_" + name], assets["collision_" + name] = prepare_stl(content, reference)
+        for k, points in enumerate((hulls or {}).get(originals[relative], ())):
+            piece = f"collision_{k:02d}_{name}"
+            assets[piece] = encode_stl(points, convex_hull(points)[1])
+            split.setdefault(reference, []).append(piece)
+            covers[piece] = "collision_" + name
+    for link in source.findall("link"):
+        for collision in link.findall("collision"):
+            mesh = collision.find("geometry/mesh")
+            pieces = split.get(mesh.attrib["filename"]) if mesh is not None else None
+            if not pieces:
+                continue
+            # One collision per piece, each where the whole mesh was.
+            at = list(link).index(collision)
+            link.remove(collision)
+            for k, piece in enumerate(pieces):
+                part = copy.deepcopy(collision)
+                part.find("geometry/mesh").set("filename", piece)
+                # The description's names are distinct. robot_mjcf names the model's geoms.
+                if k and part.get("name"):
+                    part.set("name", f"{part.get('name')}_{k}")
+                link.insert(at + k, part)
     for role in ("collision", "visual"):
         for mesh in source.findall(f".//{role}/geometry/mesh"):
-            mesh.set("filename", role + "_" + names[mesh.attrib["filename"]])
-    return assets, originals
+            if mesh.attrib["filename"] not in covers:
+                mesh.set("filename", role + "_" + names[mesh.attrib["filename"]])
+    return assets, originals, covers
 
 
 def check_frames(source, model, joints):
@@ -2256,8 +2533,63 @@ def hands_meet(robot):
         raise ValueError(f"Expected the last joint of both arms, found {sorted(found)}")
 
 
-def finger_contact(body, geom):
-    """Use the existing cover for compliant contact between different digits on this hand."""
+# The contact type of the torso and the head camera's mount, which the profile may let the moving links of the arms
+# and the hands meet.
+TORSO_CONTACT = 1 << 14
+TORSO_BODIES = ("torso_link", "head_camera_bracket_link", "head_camera_link")
+
+
+def torso_meets_arms(robot):
+    """Lets the links each arm moves, its hand included, collide with the torso and the head camera's mount. The
+    links of an arm still pass through each other, and so do the torso's own parts."""
+    world = robot.find("worldbody")
+    fixed = [body for body in world.iter("body") if body.get("name") in TORSO_BODIES]
+    if not fixed:
+        raise ValueError(f"Expected a torso among {', '.join(TORSO_BODIES)}")
+    for body in fixed:
+        for geom in body.findall("geom"):
+            if int(geom.get("contype", "0")) & ROBOT_CONTACT:
+                geom.set("contype", str(int(geom.get("contype")) | TORSO_CONTACT))
+    moved = set()
+    for body in world.iter("body"):
+        sides = [re.fullmatch(r"(left|right)_joint1", joint.get("name", "")) for joint in body.findall("joint")]
+        for side in filter(None, sides):
+            moved.add(side.group(1))
+            for below in body.iter("body"):
+                for geom in below.findall("geom"):
+                    if int(geom.get("contype", "0")) & ROBOT_CONTACT:
+                        geom.set("conaffinity", str(int(geom.get("conaffinity", "1")) | TORSO_CONTACT))
+    if moved != {"left", "right"}:
+        raise ValueError(f"Expected the first joint of both arms, found {sorted(moved)}")
+
+
+def fingertip_contact(robot, contact):
+    """Sets how the collision geoms of the fingertips close a contact: those below the last joint of each finger, as
+    hand_geoms names the tips. The covers that keep the digits of one hand apart stay as they are."""
+    solref = " ".join(repr(float(v)) for v in contact["solref"])
+    solimp = " ".join(repr(float(v)) for v in contact["solimp"])
+    found = 0
+    for body in robot.find("worldbody").iter("body"):
+        if not any(re.fullmatch(r"(left|right)_joint7", joint.get("name", "")) for joint in body.findall("joint")):
+            continue
+        for last in body.iter("body"):
+            hinged = [below for below in last.iter("body") if below.find("joint") is not None]
+            # The body the last joint of a finger moves: it has a joint, and nothing below it has one.
+            if last is body or hinged != [last]:
+                continue
+            for tip in last.iter("body"):
+                for geom in tip.findall("geom"):
+                    if int(geom.get("contype", "0")) & ROBOT_CONTACT:
+                        geom.set("solref", solref)
+                        geom.set("solimp", solimp)
+                        found += 1
+    if not found:
+        raise ValueError("Expected fingertips below the last joint of each arm")
+
+
+def finger_contact(body, geom, self_mesh=None):
+    """Use the existing cover for compliant contact between different digits on this hand. Where the geom is one
+    convex piece of a mesh, `self_mesh` names the hull of the whole mesh, which is the cover."""
     name = body.attrib["name"]
     for digit, finger in enumerate(FINGER_NAMES):
         if not name.startswith(("l_" + finger + "_", "r_" + finger + "_")):
@@ -2266,6 +2598,7 @@ def finger_contact(body, geom):
         bit = 1 << (shift + digit)
         ET.SubElement(body, "geom", {
             **geom.attrib,
+            **({"mesh": self_mesh} if self_mesh else {}),
             "name": geom.attrib["name"] + "_self",
             "mass": "0",
             "contype": str(bit),
@@ -2278,11 +2611,28 @@ def finger_contact(body, geom):
 
 
 def arm_tracker(arm, joints):
-    """The arms' stream profile and the driver admission envelope of their control limits."""
+    """The arms' stream profile and the driver admission envelope of their control limits. Workspace limits, where
+    the description states them, narrow the envelope joint by joint, and the angles soft avoidance starts at come
+    out beside it."""
     limits = arm["controlLimits"]
     inset = limits["forceMotionInsetDeg"]
     lower = [radians(lo + inset) for lo, _ in limits["positionJointLimitsDeg"]]
     upper = [radians(hi - inset) for _, hi in limits["positionJointLimitsDeg"]]
+    for i, pair in enumerate(limits.get("workspaceJointLimitsDeg", ())):
+        if pair is not None:
+            lower[i], upper[i] = max(lower[i], radians(pair[0])), min(upper[i], radians(pair[1]))
+            if not lower[i] < upper[i]:
+                raise ValueError(f"The workspace limits of arm joint {i + 1} leave it no travel")
+    soft = {}
+    if "softAvoidanceStartDeg" in limits:
+        starts = limits["softAvoidanceStartDeg"]
+        soft = {
+            "softLowerRad": [None if pair is None else radians(pair[0]) for pair in starts],
+            "softUpperRad": [None if pair is None else radians(pair[1]) for pair in starts],
+        }
+        for i, pair in enumerate(starts):
+            if pair is not None and not lower[i] <= radians(pair[0]) < radians(pair[1]) <= upper[i]:
+                raise ValueError(f"Soft avoidance of arm joint {i + 1} starts outside its admitted travel")
     for joint in joints:
         if joint["kind"] == "arm":
             i = int(joint["name"][-1]) - 1
@@ -2303,14 +2653,16 @@ def arm_tracker(arm, joints):
                 }
                 for c in limits["coupledConstraintsDeg"]
             ],
+            **soft,
         },
     }
 
 
-def robot_mjcf(assembly, mount_height):
+def robot_mjcf(assembly, mount_height, *, urdf=DEFAULT_URDF, hulls=None, fingertips=None, torso=False):
     """Convert an assembly's URDF to the robot's MJCF tree with named geoms, its prepared meshes and
-    the digests of their source files."""
-    urdf = assembly / "urdf/dex_rokae_wuji_v2_head.urdf"
+    the digests of their source files. `hulls` are convex pieces of collision meshes, as read_hulls gives them,
+    `fingertips` the contact of the fingertips' collision geoms, and `torso` lets the arms meet the torso."""
+    urdf = assembly / urdf
     source = ET.parse(urdf).getroot()
     mount = source.find("joint[@name='floor_to_world']")
     if (
@@ -2335,7 +2687,7 @@ def robot_mjcf(assembly, mount_height):
         fusestatic="false",
         discardvisual="false",
     )
-    assets, meshes = prepare_meshes(source, assembly, urdf)
+    assets, meshes, covers = prepare_meshes(source, assembly, urdf, hulls)
     spec = mujoco.MjSpec.from_string(
         ET.tostring(source, encoding="unicode"), assets=assets
     )
@@ -2343,24 +2695,50 @@ def robot_mjcf(assembly, mount_height):
     robot.set("model", "ymir_rokae_wuji_5")
     robot.find("compiler").set("meshdir", "meshes")
     robot.find("compiler").set("texturedir", "meshes")
+    files = {}
     for mesh in robot.findall("asset/mesh"):
         mesh.set("file", Path(mesh.attrib["file"]).name)
+        files[mesh.attrib["file"]] = mesh.attrib["name"]
+    # The cover of a mesh that collides as its pieces: the description no longer names the whole mesh's hull.
+    cover_of = {}
+    for piece, cover in covers.items():
+        if piece not in files:
+            continue
+        if cover not in files:
+            files[cover] = Path(cover).stem
+            ET.SubElement(robot.find("asset"), "mesh", name=files[cover], file=cover)
+        cover_of[files[piece]] = files[cover]
     for body in robot.find("worldbody").iter("body"):
         body.set("gravcomp", "1")
-        for i, geom in enumerate(body.findall("geom")):
+        # A geom is named by its place among the body's geoms. The pieces of one mesh take one place together, the
+        # first under the name the whole mesh would have and each further one numbered after it, so that the names
+        # of the other geoms do not depend on how many pieces a mesh collides as.
+        place, piece, whole = 0, 0, None
+        for geom in body.findall("geom"):
             collision = geom.get("contype") != "0"
-            geom.set(
-                "name",
-                f"{body.attrib['name']}_{'collision' if collision else 'visual'}_{i}",
-            )
+            cover = cover_of.get(geom.get("mesh")) if collision else None
+            if cover is not None and cover == whole:
+                piece += 1
+                geom.set("name", f"{body.attrib['name']}_collision_{place - 1}_{piece}")
+            else:
+                piece = 0
+                geom.set("name", f"{body.attrib['name']}_{'collision' if collision else 'visual'}_{place}")
+                place += 1
+            whole = cover
             if collision:
                 # Torsional friction, as a soft pad has: two pads then hold an object against turning about the
                 # line between them.
                 geom.attrib.update(
                     contype=str(ROBOT_CONTACT), conaffinity="1", condim="4", group="3", rgba="0 0 0 0"
                 )
-                finger_contact(body, geom)
+                # The pieces of one mesh share its cover, which the first of them stands for.
+                if not piece:
+                    finger_contact(body, geom, cover)
     hands_meet(robot)
+    if torso:
+        torso_meets_arms(robot)
+    if fingertips is not None:
+        fingertip_contact(robot, fingertips)
     return source, robot, assets, meshes, urdf
 
 
@@ -2422,8 +2800,10 @@ def part_finishes(model, finishes, scene, placed=None):
             **({"color": [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]} if color else {}),
             "roughness": kind["roughness"],
             "metallic": kind["metallic"],
-            # The image a surface's small relief is drawn from, by its position among the package's maps.
+            # The image a surface's small relief is drawn from, by its position among the package's maps, and the
+            # image its base colour is drawn from, where the finish has one.
             **({"normalMap": maps.index(kind["normalMap"])} if "normalMap" in kind else {}),
+            **({"map": maps.index(kind["map"])} if "map" in kind else {}),
         }
 
     return [stated(finishes["kinds"][kind]) for kind in kinds], finished, named
@@ -3106,9 +3486,17 @@ def actuate(source, world, actuators, robot_config):
     return joints
 
 
-def compile_pack(assembly, mount_height, pack, environments, config, robot_config, notices_dir, drawn):
-    """Compile one package of the archive's robot at a mount height and return its manifest."""
-    source, robot, assets, meshes, urdf = robot_mjcf(assembly, mount_height)
+def compile_pack(assembly, mount_height, pack, environments, config, robot_config, notices_dir, drawn, hulls=None):
+    """Compile one package of the archive's robot at a mount height and return its manifest. `config` is the workcell
+    profile, as read_profile gives it."""
+    source, robot, assets, meshes, urdf = robot_mjcf(
+        assembly,
+        mount_height,
+        urdf=config["urdf"],
+        hulls=hulls,
+        fingertips=robot_config["hand"].get("fingertipContact"),
+        torso=config["torsoCollision"],
+    )
     mesh_dir = pack / "meshes"
     mesh_dir.mkdir()
     for name, content in assets.items():
@@ -3230,6 +3618,12 @@ def compile_pack(assembly, mount_height, pack, environments, config, robot_confi
     (pack / "mesh-hashes.json").write_text(json.dumps(meshes, indent=2) + "\n")
     (pack / "hand-tracker.json").write_text(json.dumps(hand_tracker, indent=2) + "\n")
     package = package_digest(pack)
+    # The calibrated cameras, where the description states them: each wrist camera rides a body of the model.
+    cameras = {key: {k: v for k, v in robot_config[key].items() if k != "source"} for key in ("wristCameras", "tcanvas") if key in robot_config}
+    for side in ("left", "right") if "wristCameras" in cameras else ():
+        body = cameras["wristCameras"][side]["body"]
+        if mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_BODY, body) < 0:
+            raise ValueError(f"The {side} wrist camera rides a body the robot does not have: {body}")
     return {
         "schemaVersion": 1,
         "id": config["id"],
@@ -3273,63 +3667,80 @@ def compile_pack(assembly, mount_height, pack, environments, config, robot_confi
         "meshSetSha256": sha256(
             json.dumps(meshes, sort_keys=True).encode()
         ).hexdigest(),
+        **({"sourceRevision": config["sourceRevision"]} if "sourceRevision" in config else {}),
+        **cameras,
     }
+
+
+def read_archive(profile, stated, cache, fail):
+    """The hardware archive of a profile as an open file: the file a run names, the profile's own, or the one the
+    profile's URL serves, kept in the cache of pinned downloads under its digest."""
+    path = stated or profile["archive"]
+    if not path.is_file():
+        if stated or "archiveUrl" not in profile:
+            fail(f"Missing hardware archive at {path}. Run git lfs pull or pass --urdf-zip PATH")
+        fetch({"url": profile["archiveUrl"], "sha256": profile["archiveSha256"]}, cache)
+        path = cache / profile["archiveSha256"]
+    source = path.open("rb")
+    if file_digest(source, "sha256").hexdigest() != profile["archiveSha256"]:
+        source.seek(0)
+        pointer = source.readline(64).rstrip(b"\r\n") == b"version https://git-lfs.github.com/spec/v1"
+        source.close()
+        if pointer:
+            fail("Hardware archive is a Git LFS pointer. Run git lfs pull or pass --urdf-zip PATH")
+        fail(f"Hardware archive checksum differs from {profile['path']}")
+    source.seek(0)
+    return source
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    config = read_workcell()
+    parser.add_argument(
+        "--profile",
+        help="The workcell profile: its name in the profile directories, or the path of its profile.json. "
+        "Defaults to YMIR_WORKCELL_PROFILE, then to the repository's default profile.",
+    )
     parser.add_argument(
         "--urdf-zip",
         type=Path,
-        default=WORKCELL.parent / "hardware" / config["archive"],
-        help="Path to the hardware ZIP. Defaults to the Git LFS archive in assets/hardware/.",
+        help="Path to the hardware ZIP. Defaults to the archive the profile names.",
     )
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/workcell")
+    parser.add_argument(
+        "--object-cache",
+        type=Path,
+        default=ROOT / "artifacts/object-cache",
+        help="Content-addressed downloads, where an archive a profile states by URL is kept",
+    )
     args = parser.parse_args()
-    if not args.urdf_zip.is_file():
-        parser.error(f"Missing hardware archive at {args.urdf_zip}. Run git lfs pull or pass --urdf-zip PATH")
-    if (
-        "nominal" not in config["stations"]
-        or any(
-            not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", name)
-            or not isinstance(s, dict)
-            or not set(s) <= {"mountHeightM", "controller"}
-            or type(s.get("mountHeightM")) not in (int, float)
-            or not isfinite(s["mountHeightM"])
-            or s["mountHeightM"] < 0
-            or type(s.get("controller")) is not str
-            for name, s in config["stations"].items()
-        )
-    ):
-        parser.error("Invalid workcell installation stations")
-    if sha256(NATURA1_TRAINING.read_bytes()).hexdigest() != NATURA1_TRAINING_SHA256:
-        raise ValueError(f"Incorrect Natura-1 training geometry {NATURA1_TRAINING}")
-    environments = read_environments(config.get("scene"))
-    robot_config = read_robot()
-    drawn = read_drawn(robot_config["drawn"])
+    try:
+        config = read_profile(args.profile)
+    except ValueError as error:
+        parser.error(str(error))
+    geometry = config.get("trainingGeometry")
+    if geometry and sha256(geometry.read_bytes()).hexdigest() != config["trainingGeometrySha256"]:
+        raise ValueError(f"Incorrect training geometry {geometry}")
+    environments = read_environments(config["scene"])
+    roots = [config["directory"], ASSETS]
+    robot_config = read_robot(config["robot"])
+    stated = robot_config["drawn"]
+    drawn = read_drawn({**stated, "parts": str(config["drawnParts"])} if "drawnParts" in config else stated, roots)
+    pieces = robot_config["hand"].get("collisionHulls")
+    hulls = read_hulls(resolve_asset(pieces["hulls"], roots)) if pieces else None
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as staging:
         temp = Path(staging)
-        assembly = temp / Path(config["archive"]).stem
-        with args.urdf_zip.open("rb") as source:
-            if file_digest(source, "sha256").hexdigest() != config["archiveSha256"]:
-                source.seek(0)
-                if source.readline(64).rstrip(b"\r\n") == b"version https://git-lfs.github.com/spec/v1":
-                    parser.error("Hardware archive is a Git LFS pointer. Run git lfs pull or pass --urdf-zip PATH")
-                parser.error(
-                    "Hardware archive checksum differs from assets/workcell.json"
-                )
-            source.seek(0)
+        assembly = temp / config["archive"].stem
+        with read_archive(config, args.urdf_zip, args.object_cache.resolve(), parser.error) as source:
             with zipfile.ZipFile(source) as archive:
                 archive.extractall(temp)
         notices_dir = temp / "notices"
-        shutil.copytree(NOTICES, notices_dir)
+        shutil.copytree(config["notices"], notices_dir)
         (notices_dir / "hardware.json").write_text(
             json.dumps(
                 {
-                    "source": config["archive"],
+                    "source": config["archive"].name,
                     "sha256": config["archiveSha256"],
                     "terms": "Bundled hardware visualization and collision geometry; see individual component notices in this directory.",
                     "derivatives": "Simplified visual meshes and per-part rigid convex collision hulls.",
@@ -3352,7 +3763,7 @@ def main():
                 pack = temp / ("pack-" + name)
                 pack.mkdir()
                 item = compile_pack(
-                    assembly, station["mountHeightM"], pack, environments, config, robot_config, notices_dir, drawn
+                    assembly, station["mountHeightM"], pack, environments, config, robot_config, notices_dir, drawn, hulls
                 )
                 address = output / item["packageSha256"]
                 if not address.exists():
@@ -3371,16 +3782,20 @@ def main():
                 output / "manifests" / item["packageSha256"] / (name + ".json"), item
             )
         # Frozen training coordinates are a separately addressed controller asset.
-        staged_geometry = temp / "natura-1-training.json"
-        shutil.copyfile(NATURA1_TRAINING, staged_geometry)
-        os.replace(staged_geometry, output / "natura-1-training.json")
-        manifest = stations["nominal"]
+        if geometry:
+            staged_geometry = temp / TRAINING_GEOMETRY
+            shutil.copyfile(geometry, staged_geometry)
+            os.replace(staged_geometry, output / TRAINING_GEOMETRY)
+        manifest = stations[config["defaultStation"]]
         publish_json(output / "workcell.json", manifest)
         publish_json(output / "stations.json", stations)
+        # What the hosts read of the profile the packages were prepared from.
+        publish_json(output / "profile.json", {"name": config["name"], **config["installation"]})
     print(
         json.dumps(
             {
                 "manifest": str(output / "workcell.json"),
+                "profile": config["name"],
                 "modelSha256": manifest["modelSha256"],
                 "joints": len(manifest["joints"]),
                 "actuators": len(manifest["joints"]) + sum(j["kind"] == "hand" for j in manifest["joints"]),

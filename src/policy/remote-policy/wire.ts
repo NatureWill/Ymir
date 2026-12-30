@@ -1,6 +1,7 @@
 import { decode, encode } from '@msgpack/msgpack';
 import { InputError, isObject, readTaskPrompt } from '../../sim/contract';
 import type { Anchor } from './profile';
+import { brandLabel } from './registry';
 
 export const maxWireBytes = 16 * 1024 * 1024;
 export const pack = (value: unknown) => encode(value, { useBigInt64: true });
@@ -12,7 +13,7 @@ export function unpack(bytes: Uint8Array) {
     maxStrLength: 65536,
     maxBinLength: maxWireBytes,
   });
-  if (!isObject(value)) throw new Error('Expected a Natura-1 MessagePack map');
+  if (!isObject(value)) throw new Error(`Expected a ${brandLabel()} MessagePack map`);
   return value;
 }
 export function floats(values: number[], shape: number[]) {
@@ -22,12 +23,12 @@ export function floats(values: number[], shape: number[]) {
   return { __ndarray__: true, dtype: '<f4', shape, data };
 }
 export function floatRows(data: Uint8Array, rows: number, cols: number) {
-  if (data.length !== rows * cols * 4) throw new Error('Incorrect Natura-1 float32 byte count');
+  if (data.length !== rows * cols * 4) throw new Error(`Incorrect ${brandLabel()} float32 byte count`);
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   return Array.from({ length: rows }, (_, r) =>
     Array.from({ length: cols }, (_, c) => {
       const value = view.getFloat32((r * cols + c) * 4, true);
-      if (!Number.isFinite(value)) throw new Error('Non-finite Natura-1 float32');
+      if (!Number.isFinite(value)) throw new Error(`Non-finite ${brandLabel()} float32`);
       return value;
     })
   );
@@ -40,13 +41,13 @@ export function actionBytes(action: unknown) {
     JSON.stringify(action.shape) !== '[8,81]' ||
     !(action.data instanceof Uint8Array)
   )
-    throw new Error('Expected a Natura-1 float32[8,81] action');
+    throw new Error(`Expected a ${brandLabel()} float32[8,81] action`);
   return action.data;
 }
 export function sessionId(id: unknown) {
   if (typeof id === 'number' && Number.isSafeInteger(id)) id = BigInt(id);
   if (typeof id !== 'bigint' || id < 0n || id > 0xffffffffffffffffn)
-    throw new Error('Invalid Natura-1 uint64 session_id');
+    throw new Error(`Invalid ${brandLabel()} uint64 session_id`);
   return id;
 }
 export interface ServiceMeta {
@@ -63,7 +64,7 @@ export function serviceMetadata(meta: Record<string, unknown>): ServiceMeta {
     capabilities.some((v) => typeof v !== 'string') ||
     capabilities.includes('open_loop_self_history_v1')
   )
-    throw new Error('Expected a closed-loop Natura-1 service');
+    throw new Error(`Expected a closed-loop ${brandLabel()} service`);
   const stillViews = meta.still_views === undefined ? 0 : meta.still_views;
   const singleView256 =
     meta.views === 1 && stillViews === 0 && meta.frame_width === 448 && meta.frame_height === 256;
@@ -90,7 +91,7 @@ export function serviceMetadata(meta: Record<string, unknown>): ServiceMeta {
     (meta.first_block_anchor !== 'initial_state' && meta.first_block_anchor !== 'initial_command')
   )
     throw new Error(
-      'Incompatible Natura-1 metadata for protocol 10 (expected 1-view 448×256 or T-Canvas 448×384)'
+      `Incompatible ${brandLabel()} metadata for protocol 10 (expected 1-view 448×256 or T-Canvas 448×384)`
     );
   const modeBlockState =
     stateMode === undefined ? undefined : stateMode === 'block_state';
@@ -99,13 +100,13 @@ export function serviceMetadata(meta: Record<string, unknown>): ServiceMeta {
     modeBlockState !== undefined &&
     rawBlockState !== modeBlockState
   )
-    throw new Error('Conflicting block_state and action_state_mode in Natura-1 metadata');
+    throw new Error(`Conflicting block_state and action_state_mode in ${brandLabel()} metadata`);
   const blockState =
     typeof rawBlockState === 'boolean'
       ? rawBlockState
       : modeBlockState ?? tcanvasSingleView384;
   if (singleView256 && blockState)
-    throw new Error('Incompatible Natura-1 metadata: block_state is only supported on T-Canvas 448×384');
+    throw new Error(`Incompatible ${brandLabel()} metadata: block_state is only supported on T-Canvas 448×384`);
   return {
     anchor: meta.first_block_anchor,
     views: meta.views as number,
@@ -117,7 +118,7 @@ export function serviceMetadata(meta: Record<string, unknown>): ServiceMeta {
 export function metadata(meta: Record<string, unknown>): Anchor {
   const info = serviceMetadata(meta);
   if (info.frameHeight !== 256 || info.blockState)
-    throw new Error('Incompatible Natura-1 metadata for single-view protocol 10');
+    throw new Error(`Incompatible ${brandLabel()} metadata for single-view protocol 10`);
   return info.anchor;
 }
 export const mask = () => ({
@@ -167,6 +168,6 @@ export function modelRoute(raw: string) {
 }
 export function requirePrompt(prompt: string | undefined): string {
   const text = readTaskPrompt(prompt);
-  if (text === undefined) throw new InputError('/prompt', 'Natura-1 requires a nonblank task prompt');
+  if (text === undefined) throw new InputError('/prompt', `${brandLabel()} requires a nonblank task prompt`);
   return text;
 }

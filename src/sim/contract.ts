@@ -1,3 +1,5 @@
+import { isRemotePolicyId, remotePolicyBrand, remotePolicyProfile } from '../policy/remote-policy/registry';
+
 // The profiles of what can control a robot. A recording names one, and a replay drives its targets under it.
 export const policies = {
   // The targets stand: the robot keeps its start pose.
@@ -7,28 +9,50 @@ export const policies = {
   // Interactive or scripted dual-arm end-effector teleoperation through the robot's drivers.
   teleop: { id: 'teleop', version: 1 },
   teacher: { id: 'teacher', version: 1, observation: 'privileged-state', decisionHz: 60 },
-  natura1: { id: 'natura-1', version: 1, profile: 'rokae-wuji-joint-pchip@1' },
 } as const;
 export type PolicyName = keyof typeof policies;
 export const manipulationPolicy = policies.teleop;
+// The teleoperation profiles a recording may name. A host runs the first and replays either.
+const teleopVersions = [1, 2] as const;
+export type TeleopPolicy = { id: 'teleop'; version: (typeof teleopVersions)[number] };
 // How a teacher moves the robot. `human` paces and shapes its movements after a person's, and a run opts into it.
 export const teacherStyles = ['baseline', 'human'] as const;
 export type TeacherStyle = (typeof teacherStyles)[number];
 // The teacher in the human style. The profile names the style, so a recording tells the two apart, and the baseline
 // teacher keeps the profile its recordings already carry.
 export const humanTeacherPolicy = { ...policies.teacher, style: 'human' } as const;
-export type PolicyProfile = (typeof policies)[PolicyName] | typeof humanTeacherPolicy;
-export type Natura1Policy = Extract<PolicyProfile, { id: 'natura-1' }>;
-export type Natura1ProfileId = Natura1Policy['profile'];
-// The Natura-1 controller profiles a station can name.
-export const natura1Profiles: Record<Natura1ProfileId, Natura1Policy> = {
-  [policies.natura1.profile]: policies.natura1,
-};
-// The Natura-1 policy of a station, which names its controller. A station without one has no Natura-1 policy.
-export function stationPolicy(spec: Pick<Workcell, 'station'>): Natura1Policy {
-  if (spec.station.controller === undefined)
-    throw new InputError('/policy', `Station ${spec.station.id} has no Natura-1 controller`);
-  return natura1Profiles[spec.station.controller as Natura1ProfileId];
+// The remote policy under one controller profile: the id of the brand in effect, and the profile a station names.
+export interface RemotePolicy {
+  id: string;
+  version: number;
+  profile: string;
+}
+export type PolicyProfile = (typeof policies)[PolicyName] | typeof humanTeacherPolicy | TeleopPolicy | RemotePolicy;
+// Whether a policy profile is the remote policy's.
+export function isRemotePolicy(policy: { id: string } | undefined): policy is RemotePolicy {
+  return policy !== undefined && isRemotePolicyId(policy.id);
+}
+// The remote policy of a station, which names its controller profile. A station without one has no remote policy.
+export function stationPolicy(spec: Pick<Workcell, 'station'>): RemotePolicy {
+  const { id, controller } = spec.station;
+  const profile = controller === undefined ? undefined : remotePolicyProfile(controller);
+  if (!profile) throw new InputError('/policy', `Station ${id} has no ${remotePolicyBrand().label} controller`);
+  return profile.policy;
+}
+// The policy a recording names: one of the profiles a host runs or replays. The remote policy is one under any id
+// the brand accepts, with a registered controller profile at its version.
+export function readPolicy(value: unknown): PolicyProfile {
+  const fixed = [...Object.values(policies), humanTeacherPolicy, ...teleopVersions.map((version) => ({ id: 'teleop', version }))];
+  const policy = fixed.find((p) => canonical(p) === canonical(value)) as PolicyProfile | undefined;
+  if (policy) return policy;
+  if (
+    isObject(value) &&
+    isRemotePolicyId(value.id) &&
+    typeof value.profile === 'string' &&
+    canonical(value) === canonical({ ...remotePolicyProfile(value.profile)?.policy, id: value.id })
+  )
+    return { id: value.id, version: value.version as number, profile: value.profile };
+  throw new InputError('/policy', 'Unsupported recorded policy profile');
 }
 // The range of a run's horizon in physics ticks, and the horizon of a task that suggests none.
 export const horizonRange = { minimum: 1, maximum: 144000, default: 18000 };
@@ -52,35 +76,51 @@ export function ticksFromSeconds(seconds: number, hz: number): number {
 }
 export const sampleStride = 12;
 export type Vec3 = [number, number, number];
-// One robot's installation configuration, which the hosts load: assets/workcell.json, built from the hardware
-// archive with `archiveSha256`. `scene` names the scene the installation stands in: its table and fixtures, on which
-// a scene that states none of its own is set. `library` names the library of objects its stations offer, which
-// `prepare:assets` builds. A host may add libraries of its own to it.
+// How a workcell profile dresses the operator's Orbit view: `always` shows its decorative housing, `toggle` lets the
+// operator show or hide it, and `off` draws none. `asset` names the housing's files.
+export const housingModes = ['always', 'toggle', 'off'] as const;
+export type HousingMode = (typeof housingModes)[number];
+// One robot's installation configuration, which the hosts load: what a workcell profile states of its robot, built
+// from the hardware archive with `archiveSha256`. `scene` names the scene the installation stands in: its table and
+// fixtures, on which a scene that states none of its own is set. `library` names the library of objects its stations
+// offer, which `prepare:assets` builds. A host may add libraries of its own to it. The rest are the profile's
+// defaults, each optional: the station a host opens, the grip of the hands, the look of the work surface, the
+// housing of the Orbit view, and the digest of the remote policy's training geometry.
 export interface Installation {
   id: string;
   archiveSha256: string;
   scene: string;
   library: string;
   stations: Record<string, Omit<Station, 'id'>>;
+  defaultStation?: string;
+  defaultGloveGrip?: string;
+  tableLook?: string;
+  housing?: { mode: HousingMode; asset?: string };
+  trainingGeometrySha256?: string;
 }
-// A station is one robot installation. `controller` names its Natura-1 controller profile, where it has one.
+// A station is one robot installation. `controller` names its remote-policy controller profile, where it has one,
+// and `machineId` the machine it stands for, where it stands for one.
 export interface Station {
   id: string;
   mountHeightM: number;
   controller?: string;
+  machineId?: string;
 }
 const stationName = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+const assetName = /^[a-z][a-z0-9_-]{0,31}$/;
 function validStation(s: unknown): s is Omit<Station, 'id'> {
   return (
     isObject(s) &&
-    Object.keys(s).every((k) => ['id', 'mountHeightM', 'controller'].includes(k)) &&
+    Object.keys(s).every((k) => ['id', 'mountHeightM', 'controller', 'machineId'].includes(k)) &&
     typeof s.mountHeightM === 'number' &&
     Number.isFinite(s.mountHeightM) &&
     s.mountHeightM >= 0 &&
-    (s.controller === undefined || (typeof s.controller === 'string' && Object.hasOwn(natura1Profiles, s.controller)))
+    (s.controller === undefined || (typeof s.controller === 'string' && remotePolicyProfile(s.controller) !== undefined)) &&
+    (s.machineId === undefined || (typeof s.machineId === 'string' && s.machineId.length > 0))
   );
 }
-// An installation file, checked where a host loads it.
+// An installation file, checked where a host loads it. A station's controller is one of the registered profiles, so
+// a program registers its own before it loads an installation that names them.
 export function readInstallation(value: unknown): Installation {
   if (
     !isObject(value) ||
@@ -91,10 +131,25 @@ export function readInstallation(value: unknown): Installation {
     !isObject(value.stations) ||
     !Object.entries(value.stations).every(
       ([name, s]) => stationName.test(name) && validStation(s) && !('id' in s)
-    )
+    ) ||
+    (value.defaultStation !== undefined &&
+      (typeof value.defaultStation !== 'string' || !Object.hasOwn(value.stations, value.defaultStation))) ||
+    (value.defaultGloveGrip !== undefined && typeof value.defaultGloveGrip !== 'string') ||
+    (value.tableLook !== undefined && (typeof value.tableLook !== 'string' || !assetName.test(value.tableLook))) ||
+    (value.housing !== undefined &&
+      (!isObject(value.housing) ||
+        !(housingModes as readonly unknown[]).includes(value.housing.mode) ||
+        (value.housing.asset !== undefined &&
+          (typeof value.housing.asset !== 'string' || !assetName.test(value.housing.asset))))) ||
+    (value.trainingGeometrySha256 !== undefined &&
+      (typeof value.trainingGeometrySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.trainingGeometrySha256)))
   )
     throw new InputError('/installation', 'Invalid installation file');
   return value as unknown as Installation;
+}
+// The station a host opens where none is named: the installation's default, or `nominal`.
+export function defaultStation(installation: Installation): string {
+  return installation.defaultStation ?? 'nominal';
 }
 export function readStation(name: unknown, installation: Installation): string {
   if (typeof name !== 'string' || !Object.hasOwn(installation.stations, name))
@@ -154,6 +209,11 @@ export interface Workcell {
       lowerRad: number[];
       upperRad: number[];
       coupled: { coefficients: number[]; upperBoundRad: number }[];
+      // Where a driver's soft avoidance of each travel limit begins, per joint, inside the admitted travel, or null
+      // for a joint that has none. A robot description states them, and a driver that models the avoidance reads
+      // them. Admission itself ends at lowerRad and upperRad.
+      softLowerRad?: (number | null)[];
+      softUpperRad?: (number | null)[];
     };
   };
   // The geoms of each hand that touch objects, as a measurement names them: its palm, its fingers and, among the
@@ -207,6 +267,38 @@ export interface Workcell {
   meshSetSha256: string;
   station: Station;
   archiveSha256: string;
+  // The revision of the hardware description the package was built from, where the workcell profile states one.
+  sourceRevision?: string;
+  // The calibrated cameras on the wrists and the composite observation drawn from them and the head camera, where
+  // the robot description states them. A view without them falls back to the nominal calibration.
+  wristCameras?: WristCameras;
+  tcanvas?: TCanvas;
+}
+// One calibrated wrist camera: the body of the model it is fixed to, its frame in that body's as a row-major 4 × 4
+// transform, with +X right, +Y up and the view along -Z, and its horizontal and vertical focal lengths in pixels of
+// the calibration image.
+export interface WristCamera {
+  body: string;
+  bodyFromCamera: number[];
+  focalLengthPx: [number, number];
+}
+// The wrist cameras of both arms, calibrated at an image of `imageSize` pixels, width then height. `hiddenParts`
+// are substrings of the names of the drawn shapes a wrist camera does not see: its own mount around the lens.
+export interface WristCameras {
+  imageSize: [number, number];
+  left: WristCamera;
+  right: WristCamera;
+  hiddenParts: string[];
+}
+// The composite observation of the head and both wrist cameras, `width` × `height` pixels. The head view is drawn at
+// its calibrated vertical focal length for an image of `imageSize`, `fittedHeight` rows high, and placed `padY` rows
+// down a band `height` rows high at the top. The wrist views follow side by side below that band, each `width`
+// columns wide and `fittedHeight` rows high, `padY` rows down.
+export interface TCanvas {
+  width: number;
+  height: number;
+  head: { imageSize: [number, number]; focalLengthPx: number; height: number; fittedHeight: number; padY: number };
+  wrist: { width: number; fittedHeight: number; padY: number };
 }
 // What a catalog object's shape is for: `handle`, where a hand takes the object, and `head`, the striking head of
 // a tool. Only the teachers read them.
@@ -415,11 +507,21 @@ function validArmTracker(m: Workcell) {
     !isObject(t.admission)
   )
     return false;
-  const { lowerRad: lower, upperRad: upper, coupled } = t.admission;
+  const { lowerRad: lower, upperRad: upper, coupled, softLowerRad: softLower, softUpperRad: softUpper } = t.admission;
+  // A soft limit lies inside the admitted travel, and a joint's lower one below its upper one.
+  const soft = (v: unknown): v is (number | null)[] =>
+    v === undefined || (Array.isArray(v) && v.length === 7 && v.every((x) => x === null || Number.isFinite(x)));
   if (
     !vector(lower) ||
     !vector(upper) ||
     lower.some((lo, i) => !(lo < upper[i])) ||
+    !soft(softLower) ||
+    !soft(softUpper) ||
+    lower.some((lo, i) => {
+      const from = softLower?.[i] ?? lo,
+        to = softUpper?.[i] ?? upper[i];
+      return !(lo <= from && from < to && to <= upper[i]);
+    }) ||
     !Array.isArray(coupled) ||
     coupled.some(
       (c) =>
@@ -571,6 +673,45 @@ function validEnvironments(m: Workcell) {
     m.environments.some((e) => e.name === defaultEnvironment)
   );
 }
+const pixels = (v: unknown) => Number.isSafeInteger(v) && (v as number) > 0;
+const pixelPair = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every(pixels);
+function validWristCameras(c: unknown) {
+  const camera = (v: unknown) =>
+    isObject(v) &&
+    typeof v.body === 'string' &&
+    v.body.length > 0 &&
+    Array.isArray(v.bodyFromCamera) &&
+    v.bodyFromCamera.length === 16 &&
+    v.bodyFromCamera.every(Number.isFinite) &&
+    canonical(v.bodyFromCamera.slice(12)) === canonical([0, 0, 0, 1]) &&
+    Array.isArray(v.focalLengthPx) &&
+    v.focalLengthPx.length === 2 &&
+    v.focalLengthPx.every((f) => Number.isFinite(f) && f > 0);
+  return (
+    isObject(c) &&
+    pixelPair(c.imageSize) &&
+    camera(c.left) &&
+    camera(c.right) &&
+    Array.isArray(c.hiddenParts) &&
+    c.hiddenParts.every((part) => typeof part === 'string' && part.length > 0)
+  );
+}
+// The head band and the wrist row below it lie within the canvas, and each view within its cell.
+function validTCanvas(c: unknown) {
+  if (!isObject(c) || !pixels(c.width) || !pixels(c.height) || !isObject(c.head) || !isObject(c.wrist)) return false;
+  const { width, height, head, wrist } = c as unknown as TCanvas;
+  const rows = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+  return (
+    pixelPair(head.imageSize) &&
+    Number.isFinite(head.focalLengthPx) &&
+    head.focalLengthPx > 0 &&
+    [head.height, head.fittedHeight, wrist.width, wrist.fittedHeight].every(pixels) &&
+    [head.padY, wrist.padY].every(rows) &&
+    head.padY + head.fittedHeight <= head.height &&
+    head.height + wrist.padY + wrist.fittedHeight <= height &&
+    2 * wrist.width <= width
+  );
+}
 function validInstallation(m: Workcell, installation: Installation) {
   const s = m.station;
   return (
@@ -672,7 +813,10 @@ export function readWorkcell(value: unknown, installation: Installation): Workce
         const names: unknown = m.hands?.[side]?.[group];
         return Array.isArray(names) && names.length > 0 && names.every((name) => typeof name === 'string');
       })
-    )
+    ) ||
+    (m.sourceRevision !== undefined && (typeof m.sourceRevision !== 'string' || !m.sourceRevision)) ||
+    (m.wristCameras !== undefined && !validWristCameras(m.wristCameras)) ||
+    (m.tcanvas !== undefined && !validTCanvas(m.tcanvas))
   ) {
     throw new InputError('/workcell', 'Unsupported or incomplete workcell manifest');
   }

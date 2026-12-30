@@ -29,12 +29,17 @@ export function parseGloveGrip(text: string | undefined): GloveGrip | undefined 
     throw new InputError('/glove-grip', 'Choose off, high, strong or three positive numbers SLIDE,TORSION,ROLL');
   return gripOf(friction);
 }
-// The grip of a command, the page included: the one its option names, and without the option the high preset on the
-// default engine. Only that engine applies a grip, so a command that names another engine for any of its episodes
-// leaves the hands the package's friction on all of them, where the engines stay comparable. An episode opened
-// without a grip, or a recording that names none, has none.
-export function chooseGloveGrip(text: string | undefined, engines: readonly string[] = []): GloveGrip | undefined {
-  return parseGloveGrip(text ?? (engines.every((engine) => engine === defaultBackend) ? 'high' : 'off'));
+// The grip of a command, the page included: the one its option names, and without the option the workcell profile's
+// default on the default engine, which is the high preset where the profile states none. Only that engine applies a
+// grip, so a command that names another engine for any of its episodes leaves the hands the package's friction on
+// all of them, where the engines stay comparable. An episode opened without a grip, or a recording that names none,
+// has none.
+export function chooseGloveGrip(
+  text: string | undefined,
+  engines: readonly string[] = [],
+  preset = 'high'
+): GloveGrip | undefined {
+  return parseGloveGrip(text ?? (engines.every((engine) => engine === defaultBackend) ? preset : 'off'));
 }
 // The grip a recording ran with.
 export function readGloveGrip(value: unknown): GloveGrip {

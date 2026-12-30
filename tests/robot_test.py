@@ -15,11 +15,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import prepare_workcell  # noqa: E402
 
-ROBOT, WORKCELL = prepare_workcell.ROBOT, prepare_workcell.WORKCELL
+# The repository's default workcell profile and the robot description it names.
+PROFILE = prepare_workcell.read_profile()
+ROBOT = PROFILE["robot"]
 ENVIRONMENT = prepare_workcell.SCENES / "workstation.json"
 READERS = {
     ROBOT: prepare_workcell.read_robot,
-    WORKCELL: prepare_workcell.read_workcell,
     ENVIRONMENT: prepare_workcell.read_ground,
 }
 REMOVED = object()
@@ -174,7 +175,7 @@ class Drawn(unittest.TestCase):
         drawn = prepare_workcell.read_drawn(stated)
         self.assertEqual((sorted(drawn["skins"]), len(drawn["parts"]), list(drawn["maps"])), (["l_glove", "r_glove"], 22, ["knit"]))
         self.assertEqual(drawn["maps"]["knit"].shape[2], 4)
-        source = prepare_workcell.ROOT / "assets" / stated["parts"]
+        source = prepare_workcell.resolve_asset(stated["parts"], [PROFILE["directory"], prepare_workcell.ASSETS])
         with np.load(source) as file:
             arrays = {key: file[key] for key in file.files}
         # A vertex whose weights do not sum to one.
@@ -198,7 +199,7 @@ class Settings(unittest.TestCase):
     def test_station_packages_match_their_digests(self):
         directory = prepare_workcell.ROOT / os.environ.get("YMIR_WORKCELL_DIR", "artifacts/workcell")
         stations = json.loads((directory / "stations.json").read_text())
-        installation = prepare_workcell.read_workcell()
+        installation = PROFILE["installation"]
         checked = set()
         for name in installation["stations"]:
             with self.subTest(station=name):

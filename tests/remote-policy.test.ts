@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { localManifest, localPhysics, workcellDir } from '../src/host/local';
-import { headMatrix, jpegOf } from '../src/host/natura-1';
+import { headMatrix, jpegOf } from '../src/host/remote-policy';
 import { poses } from '../src/web/geometry';
 import { base64, bytes64, checkCommands, stationPolicy } from '../src/sim/contract';
 import { openEpisode, replayEpisode } from '../src/task/open';
 import { instantiate, resolveTask } from '../src/task/task';
-import { compareRecording, readRecording } from '../src/sim/recording';
+import { compareRecording, readRecording, traceOf } from '../src/sim/recording';
 import {
   admit,
   blockState,
@@ -22,10 +22,10 @@ import {
   replyTicks,
   settleConfirmTicks,
   trainingGeometry,
-} from '../src/policy/natura-1/profile';
-import { readTrace } from '../src/policy/natura-1/recording';
-import { Natura1Failure, Natura1Run, type EpisodeHost, type ExposeOptions } from '../src/policy/natura-1/run';
-import type { Exchange } from '../src/policy/natura-1/transport';
+} from '../src/policy/remote-policy/profile';
+import { readTrace } from '../src/policy/remote-policy/recording';
+import { RemotePolicyFailure, RemotePolicyRun, type EpisodeHost, type ExposeOptions } from '../src/policy/remote-policy/run';
+import type { Exchange } from '../src/policy/remote-policy/transport';
 import {
   actionBytes,
   checkJpeg,
@@ -36,13 +36,13 @@ import {
   serviceMetadata,
   sessionId,
   unpack,
-} from '../src/policy/natura-1/wire';
+} from '../src/policy/remote-policy/wire';
 import drop from '../examples/drop.json';
-import taskFile from '../examples/natura-1-push.json';
-import fixture from './fixtures/natura-1-joint.json';
+import taskFile from '../examples/remote-policy-push.json';
+import fixture from './fixtures/remote-policy-joint.json';
 
 const spec = await localManifest();
-const geometry = await trainingGeometry(await Bun.file(join(workcellDir, 'natura-1-training.json')).bytes());
+const geometry = await trainingGeometry(await Bun.file(join(workcellDir, 'training-geometry.json')).bytes());
 const jpeg = base64(await Bun.file(join(import.meta.dir, 'fixtures/head-black.jpg')).bytes());
 const id = 0xfedcba9876543210n;
 const meta = {
@@ -150,7 +150,7 @@ function session(
     close() {},
   };
   const task = instantiate(resolveTask({ ...taskFile, horizonTicks: horizon }, station), 42);
-  const run = new Natura1Run(
+  const run = new RemotePolicyRun(
     task,
     42,
     'fixture',
@@ -235,7 +235,7 @@ test('the entry waits for measured feedback to settle and fails after 5 s withou
   expect(late.run.trace!.blocks[0].startTick).toBe(settled + 3 * publicationTicks);
   const restless = session(response, 4000, jitter(Infinity));
   const error = await restless.run.advance(4000).catch((e) => e);
-  expect(error).toBeInstanceOf(Natura1Failure);
+  expect(error).toBeInstanceOf(RemotePolicyFailure);
   expect(error.tick).toBe(replyTicks + 3000);
   expect(error.message).toContain('5 s');
   expect(error.cleanup).toBe('session_ended');
@@ -280,7 +280,7 @@ test('duplicate steps, foreign sessions, disconnects and lost cleanup acknowledg
       return response(msg);
     });
     const error = await run.advance(1600).catch((e) => e);
-    expect(error).toBeInstanceOf(Natura1Failure);
+    expect(error).toBeInstanceOf(RemotePolicyFailure);
     expect(run.trace!.blocks.map((block) => block.requestMs)).toEqual(failure === 'end' ? [12, 13] : [12]);
     expect(error.tick).toBe(failure === 'end' ? 1600 : end0);
     expect(blocks).toEqual(failure === 'end' ? schedule : schedule.slice(0, -2));
@@ -482,7 +482,7 @@ test('T-Canvas 448×384 metadata parsing, Sync block_state rollout, and recordin
       },
       close() {},
     };
-    const run = new Natura1Run(
+    const run = new RemotePolicyRun(
       task,
       42,
       'natura-1-tcanvas',
@@ -614,7 +614,7 @@ test('Dual-Phase Async (2.5Hz, P=2) schedules two sockets, replays recordings, a
       };
     };
 
-    const run = new Natura1Run(
+    const run = new RemotePolicyRun(
       task,
       42,
       'natura-1-tcanvas',
@@ -700,7 +700,7 @@ test('Dual-Phase Async (2.5Hz, P=2) schedules two sockets, replays recordings, a
       },
       async append() {},
     };
-    const legacyRun = new Natura1Run(
+    const legacyRun = new RemotePolicyRun(
       instantiate(resolveTask({ ...taskFile, horizonTicks: 1600 }, spec), 42),
       42,
       'legacy-256',
@@ -787,7 +787,7 @@ test('sync and async stop mid-block, close every session and replay exactly thro
           close() {},
         };
       };
-      const run = new Natura1Run(episode.spec, 42, 'fixture', spec, geometry, episode.sample(), host, connect,
+      const run = new RemotePolicyRun(episode.spec, 42, 'fixture', spec, geometry, episode.sample(), host, connect,
         undefined, 'ymir-studio@1', mode);
       await run.advance(resolved.horizonTicks);
       await run.cancel();
@@ -798,7 +798,7 @@ test('sync and async stop mid-block, close every session and replay exactly thro
       expect(ended.length).toBe(mode === 'async' && stop > 240 ? 2 : 1);
       expect(captures.every((tick) => tick < stop)).toBe(true);
       const source = readRecording(JSON.parse(JSON.stringify(episode.recording(run.trace))), spec, readTrace);
-      const last = source.natura1!.blocks.at(-1)!;
+      const last = traceOf(source)!.blocks.at(-1)!;
       expect(last.endTick).toBe(stop);
       expect(last.submitted.length).toBe(Math.ceil((stop - last.startTick) / publicationTicks));
       expect(source.measuredJoints!.shape).toEqual([stop + 1, spec.joints.length]);

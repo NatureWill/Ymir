@@ -1,14 +1,7 @@
-import {
-  InputError,
-  policies,
-  stationPolicy,
-  type Natura1Policy,
-  type Natura1ProfileId,
-  type Workcell,
-} from '../../sim/contract';
-import type { Natura1Block, Natura1Trace } from '../../sim/recording';
-import { pchip } from './pchip';
+import { InputError, stationPolicy, type Workcell } from '../../sim/contract';
+import type { RemotePolicyBlock, RemotePolicyTrace } from '../../sim/recording';
 import { publicationTicks, type Anchor, type trainingGeometry } from './profile';
+import { remotePolicyProfile, tracePath } from './registry';
 import { tcanvasPchip } from './tcanvas';
 
 export type Geometry = Awaited<ReturnType<typeof trainingGeometry>>;
@@ -18,7 +11,7 @@ export function publicationCount(start: number, end: number, offset = 0) {
   return end - start <= offset ? 0 : Math.ceil((end - start) / publicationTicks);
 }
 
-export function truncateTrace(trace: Natura1Trace, stopTick: number) {
+export function truncateTrace(trace: RemotePolicyTrace, stopTick: number) {
   const { blocks, entry } = trace;
   // A pending reply uses the original horizon as its provisional start. A coast after a
   // completed block belongs to the reply wait, so it must not extend that block.
@@ -40,11 +33,11 @@ export interface Actuator {
   // Resolves with the targets after driver admission. No targets hold the last one.
   submit(rows: number[][], until: number, offset?: number): Promise<number[][]>;
 }
-// A controller profile executes the replies of one Natura-1 session on the simulation clock. The run drives it
-// live, and the trace reader replays a recorded session through it.
-export interface Natura1Controller {
+// A controller profile executes the replies of one session on the simulation clock. The run drives it live, and
+// the trace reader replays a recorded session through it.
+export interface RemotePolicyController {
   // Trace fields of the profile, written before the session's blocks.
-  readonly header: Partial<Natura1Trace>;
+  readonly header: Partial<RemotePolicyTrace>;
   // Index offset within each 3-row 10 Hz slot used when constructing history_action (0 legacy, 2 for rows[2::3]).
   readonly historyStrideOffset?: number;
   // Optional profile-specific bootstrap State81 and rollout history_action81 encoders.
@@ -58,38 +51,36 @@ export interface Natura1Controller {
   coast(run: Actuator, until: number): Promise<void>;
   // Takes the accepted reply `action` of the latest block into effect at the end of a segment. Resolves with
   // the dispatched rows once the block has started, or with nothing while the run still moves to it.
-  apply(run: Actuator, trace: Natura1Trace, action: number[][]): Promise<number[][] | undefined>;
+  apply(run: Actuator, trace: RemotePolicyTrace, action: number[][]): Promise<number[][] | undefined>;
   // The start, dispatched rows and first publication offset of recorded `block`, whose reply took effect at
   // `tick`. Checks what the profile records besides the submitted targets.
   replay(
-    block: Natura1Block,
+    block: RemotePolicyBlock,
     action: number[][],
     tick: number,
     horizon: number
   ): { start: number; rows: number[][]; offset: number };
 }
-export interface Natura1Profile {
+export interface ControllerProfile {
   // The controller of a live run from the held command.
-  start(spec: Workcell, geometry: Geometry, held: number[]): Natura1Controller;
+  start(spec: Workcell, geometry: Geometry | undefined, held: number[]): RemotePolicyController;
   // Checks the profile fields of a recorded trace and returns the controller that replays it.
-  read(trace: Natura1Trace, spec: Workcell, horizon: number): Natura1Controller;
+  read(trace: RemotePolicyTrace, spec: Workcell, horizon: number): RemotePolicyController;
 }
-const profiles: Record<Natura1ProfileId, Natura1Profile> = {
-  [policies.natura1.profile]: pchip,
-};
-// The controller profile the station names.
+// The controller of the registered profile the station names.
 export function stationController(spec: Workcell, geometry: Geometry, held: number[]) {
-  return profiles[stationPolicy(spec).profile].start(spec, geometry, held);
+  return remotePolicyProfile(stationPolicy(spec).profile)!.createController(spec, { geometry, held });
 }
 // Zero-wait C¹ PCHIP controller for T-Canvas 448×384 checkpoints on nominal-compatible stations.
 export function tcanvasController(spec: Workcell, geometry: Geometry, initialJoints: number[]) {
   return tcanvasPchip.start(spec, geometry, initialJoints);
 }
-// Joint PCHIP traces predate the profile field; T-Canvas traces use sensor 'tcanvas_rgb'.
-export function traceController(trace: Natura1Trace, spec: Workcell, horizon: number) {
+// The controller that replays a trace: of the profile the trace names, or of its station's where it names none, as
+// a joint PCHIP trace does. T-Canvas traces use sensor 'tcanvas_rgb'.
+export function traceController(trace: RemotePolicyTrace, spec: Workcell, horizon: number) {
   if (trace.sensor === 'tcanvas_rgb') return tcanvasPchip.read(trace, spec, horizon);
-  const id = trace.profile ?? policies.natura1.profile;
-  if (!Object.hasOwn(profiles, id))
-    throw new InputError('/natura-1/profile', 'Invalid Controller installation or initial HOLD');
-  return profiles[id].read(trace, spec, horizon);
+  const profile = remotePolicyProfile(trace.profile ?? spec.station.controller ?? '');
+  if (!profile?.validateTrace)
+    throw new InputError(tracePath('profile'), 'Invalid Controller installation or initial HOLD');
+  return profile.validateTrace(trace, spec, horizon);
 }
