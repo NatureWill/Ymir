@@ -8,6 +8,8 @@ export interface VisualMesh {
   normals: Float32Array;
   faces: Uint32Array;
   faceNormals: Uint32Array;
+  texcoords?: Float32Array;
+  faceTexcoords?: Uint32Array;
 }
 type Stated = Finish & { color?: number[]; normalMap?: number; map?: number };
 // What a package draws of its robot. `geoms` gives the drawn-only meshes by geom id: in the physics model each such
@@ -39,15 +41,15 @@ export function readVisuals(bytes: ArrayBuffer): Visuals {
   } catch {
     throw fail();
   }
-  const { format, geoms, meshes, finishes, finished, covered, added, skins, maps } = (header ?? {}) as Record<
-    string,
-    unknown
-  >;
+  const { format, geoms, meshes, ...rest } = (header ?? {}) as Record<string, unknown>;
+  const version = ['ymir-visuals@1', 'ymir-visuals@2', 'ymir-visuals@3'].indexOf(format as string) + 1;
+  const { finishes, finished } = version === 1 && rest.finishes === undefined ? { finishes: [], finished: [] } : rest;
+  const { covered, added, skins, maps } = version < 3 && rest.covered === undefined ? { covered: [], added: [], skins: [], maps: [] } : rest;
   const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
   const unit = (v: unknown) => typeof v === 'number' && v >= 0 && v <= 1;
   const lists = [meshes, geoms, finishes, finished, covered, added, skins, maps] as any[][];
   if (
-    format !== 'ymir-visuals@1' ||
+    !version ||
     lists.some((list) => !Array.isArray(list)) ||
     lists[7].some((m) => !count(m?.width) || !count(m?.height)) ||
     lists[2].some(
@@ -59,7 +61,13 @@ export function readVisuals(bytes: ArrayBuffer): Visuals {
         (f.map !== undefined && !(count(f.map) && f.map < lists[7].length))
     ) ||
     lists[3].some((g) => !Array.isArray(g) || g.length !== 2 || !count(g[0]) || !count(g[1]) || g[1] >= lists[2].length) ||
-    lists[0].some((m) => !count(m?.vertices) || !count(m?.normals) || !count(m?.faces)) ||
+    lists[0].some(
+      (m) =>
+        !count(m?.vertices) ||
+        !count(m?.normals) ||
+        !count(m?.faces) ||
+        (m.texcoords !== undefined && !count(m.texcoords))
+    ) ||
     lists[1].some(
       (g) => !Array.isArray(g) || g.length !== 2 || !count(g[0]) || !count(g[1]) || g[1] >= lists[0].length
     ) ||
@@ -96,14 +104,26 @@ export function readVisuals(bytes: ArrayBuffer): Visuals {
     offset += n * 4;
     return view;
   };
-  const parts = lists[0].map(({ vertices, normals, faces }: Record<string, number>) => {
-    const mesh = {
-      vertices: take(Float32Array, vertices * 3),
-      normals: take(Float32Array, normals * 3),
-      faces: take(Uint32Array, faces * 3),
-      faceNormals: take(Uint32Array, faces * 3),
+  const parts = lists[0].map(({ vertices, normals, faces, texcoords }: Record<string, number | undefined>) => {
+    const vCount = vertices as number,
+      nCount = normals as number,
+      fCount = faces as number;
+    const mesh: VisualMesh = {
+      vertices: take(Float32Array, vCount * 3),
+      normals: take(Float32Array, nCount * 3),
+      faces: take(Uint32Array, fCount * 3),
+      faceNormals: take(Uint32Array, fCount * 3),
+      ...(texcoords !== undefined && {
+        texcoords: take(Float32Array, texcoords * 2),
+        faceTexcoords: take(Uint32Array, fCount * 3),
+      }),
     };
-    if (mesh.faces.some((v) => v >= vertices) || mesh.faceNormals.some((n) => n >= normals)) throw fail();
+    if (
+      mesh.faces.some((v) => v >= vCount) ||
+      mesh.faceNormals.some((n) => n >= nCount) ||
+      (texcoords !== undefined && mesh.faceTexcoords!.some((t) => t >= texcoords))
+    )
+      throw fail();
     return mesh;
   });
   const bent = lists[6].map(({ name, bones, bind, vertices, faces, finish }) => {
@@ -152,7 +172,7 @@ function corners(
   firstVertex: number,
   firstNormal: number,
   id: number,
-  texture?: { coords: Float32Array; ids: Int32Array; first: number }
+  texture?: { coords: Float32Array; ids: Int32Array | Uint32Array; first: number }
 ): Surface {
   const vertices = new Float32Array(count * 3),
     normals = new Float32Array(count * 3),
@@ -230,13 +250,15 @@ export function readGeometry(world: Physics, visuals?: Visuals, scene = false): 
     const drawn = visuals?.geoms.get(id);
     const kind = drawn === undefined ? Number(m.geom_type[id]) : 7,
       mesh = drawn === undefined ? Number(m.geom_dataid[id]) : m.nmesh + drawn;
-    // A mesh with texture coordinates and a material whose base colour is a texture is drawn in that texture.
-    const material = m.geom_matid[id],
-      texture = drawn === undefined && kind === 7 && material >= 0 && m.mesh_texcoordadr[mesh] >= 0 ? m.mat_texid[material * roles + rgb] : -1;
-    if (texture >= 0 && !textures.has(texture)) textures.set(texture, readTexture(world, texture));
     // The robot package states the finish of each geom its robot draws. Any other geom has the finish of its model
     // material, where that states a roughness and a metallic.
     const stated = visuals?.finishes.get(id);
+    // A mesh with texture coordinates and a material whose base colour is a texture is drawn in that texture.
+    const material = m.geom_matid[id],
+      modelTex = drawn === undefined && kind === 7 && material >= 0 && m.mesh_texcoordadr[mesh] >= 0 ? m.mat_texid[material * roles + rgb] : -1;
+    if (modelTex >= 0 && !textures.has(modelTex)) textures.set(modelTex, readTexture(world, modelTex));
+    const statedMap = baseOf(stated);
+    const texture = statedMap ?? (modelTex >= 0 ? modelTex : -1);
     const finish: Finish | undefined = stated
       ? finishOf(stated)
       : material >= 0 && m.mat_roughness[material] >= 0 && m.mat_metallic[material] >= 0
@@ -260,7 +282,20 @@ export function readGeometry(world: Physics, visuals?: Visuals, scene = false): 
       const v = visuals!.meshes[drawn];
       surfaces.set(
         mesh,
-        corners(v.vertices, v.normals, v.faces, v.faceNormals, 0, v.faces.length, 0, 0, mesh)
+        corners(
+          v.vertices,
+          v.normals,
+          v.faces,
+          v.faceNormals,
+          0,
+          v.faces.length,
+          0,
+          0,
+          mesh,
+          v.texcoords && v.faceTexcoords
+            ? { coords: v.texcoords, ids: v.faceTexcoords, first: 0 }
+            : undefined
+        )
       );
       continue;
     }
@@ -326,10 +361,18 @@ export function readGeometry(world: Physics, visuals?: Visuals, scene = false): 
   );
   // A map of numbers, as a normal map, is read as it is. A base colour map is sRGB color.
   const relief = new Set([...shapes, ...skins].flatMap((s) => (s.normalMap === undefined ? [] : [s.normalMap])));
-  const colored = new Set(skins.flatMap((s) => (s.texture === undefined ? [] : [s.texture])));
-  for (const id of new Set([...relief, ...colored])) {
+  const skinColored = new Set(skins.flatMap((s) => (s.texture === undefined ? [] : [s.texture])));
+  const shapeColored = new Set(shapes.flatMap((s) => (s.texture !== undefined && s.texture >= m.ntex ? [s.texture] : [])));
+  for (const id of new Set([...relief, ...skinColored, ...shapeColored])) {
     const { width, height, pixels } = visuals.maps[id - m.ntex];
-    textures.set(id, { id, width, height, pixels: pixels.slice(), ...(relief.has(id) && { linear: true }) });
+    textures.set(id, {
+      id,
+      width,
+      height,
+      pixels: pixels.slice(),
+      ...(relief.has(id) && { linear: true }),
+      ...(shapeColored.has(id) && { clamp: true }),
+    });
   }
   return { shapes, surfaces: [...surfaces.values()], textures: [...textures.values()], skins };
 }

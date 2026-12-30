@@ -471,6 +471,29 @@ def read_robot(path=None):
             shape["arm"]["controlLimits"][key] = bounds
     hand_stated = group(robot, "hand")
     robot = robot if isinstance(robot, dict) else {}
+    if "losses" in hand_stated:
+        shape["hand"]["servo"].pop("armatureKgM2", None)
+        shape["hand"]["losses"] = {
+            "source": text,
+            "joints": (
+                lambda v: (
+                    isinstance(v, dict)
+                    and len(v) == 40
+                    and all(
+                        isinstance(k, str)
+                        and re.fullmatch(r"[lr]_(thumb|index_finger|middle_finger|ring_finger|pinky)_[a-z_]+", k)
+                        and isinstance(loss, dict)
+                        and set(loss) == {"dampingNmSPerRad", "frictionlossNm", "armatureKgM2"}
+                        and all(isinstance(loss[f], (int, float)) and not isinstance(loss[f], bool) and np.isfinite(loss[f]) for f in loss)
+                        and loss["dampingNmSPerRad"] >= 0
+                        and loss["frictionlossNm"] >= 0
+                        and positive[0](loss["armatureKgM2"])
+                        for k, loss in v.items()
+                    )
+                ),
+                "40 per-joint hand loss records with non-negative dampingNmSPerRad/frictionlossNm and positive armatureKgM2",
+            ),
+        }
     if "collisionHulls" in hand_stated:
         shape["hand"]["collisionHulls"] = {"source": text, "hulls": text}
     if "fingertipContact" in hand_stated:
@@ -583,6 +606,7 @@ def read_map(path):
 
 # The file of drawn robot parts beyond the URDF.
 DRAWN_FORMAT = "ymir-drawn@1"
+DRAWN_FORMATS = (DRAWN_FORMAT, "ymir-drawn@2")
 
 
 def read_drawn(stated, root=ASSETS):
@@ -603,7 +627,7 @@ def read_drawn(stated, root=ASSETS):
     groups = {kind: {} for kind in fields}
     with np.load(path, allow_pickle=False) as file:
         found = str(file["format"]) if "format" in file.files else "a file that states no format"
-        if found != DRAWN_FORMAT:
+        if found not in DRAWN_FORMATS:
             raise ValueError(
                 f"Invalid drawn parts in {path.name}: expected {DRAWN_FORMAT}, not {found}. Run scripts/build_drawn_parts.py"
             )
@@ -2341,7 +2365,7 @@ def read_hulls(path):
         if not HULLS_FORMAT.fullmatch(found):
             raise ValueError(f"Invalid convex pieces in {path.name}: expected a ymir hull format, not {found}")
         for key in file.files:
-            if key in ("format", "metadata"):
+            if key in ("format", "metadata", "archiveSha256"):
                 continue
             kind, _, rest = key.partition("/")
             digest, _, index = rest.partition("/")
@@ -2385,48 +2409,107 @@ def prepare_stl(content, reference):
     return encode_stl(visual_points, visual_faces), encode_stl(points, hull_faces)
 
 
+def collision_vertices(content, suffix, reference):
+    """Vertex coordinates of a binary STL or Wavefront OBJ collision mesh."""
+    if suffix == ".obj":
+        points = [
+            [float(x) for x in line.split()[1:4]]
+            for line in content.decode("utf-8").splitlines()
+            if line.startswith("v ")
+        ]
+        if not points:
+            raise ValueError(f"Expected OBJ vertices: {reference}")
+        return np.unique(np.asarray(points, dtype=np.float64), axis=0)
+    (count,) = struct.unpack_from("<I", content, 80)
+    if len(content) != 84 + count * STL_FACE.itemsize:
+        raise ValueError(f"Expected binary STL: {reference}")
+    records = np.frombuffer(content, dtype=STL_FACE, offset=84)
+    return np.unique(records["vertices"].reshape(-1, 3), axis=0).astype(np.float64)
+
+
+def prepare_collision_mesh(content, suffix, reference):
+    """Any collision mesh compressed to the binary STL of its convex hull."""
+    vertices = collision_vertices(content, suffix, reference)
+    hull, hull_faces = convex_hull(vertices)
+    remap = np.full(len(vertices), -1, dtype=np.int32)
+    remap[hull.vertices] = np.arange(len(hull.vertices), dtype=np.int32)
+    return encode_stl(vertices[hull.vertices], remap[hull_faces])
+
+
 def prepare_meshes(source, assembly, urdf, hulls=None):
     """The meshes the description names, each as the mesh that is drawn and the convex hull that collides. A mesh
     that `hulls` holds convex pieces of collides as those pieces instead, one collision per piece. Returns the files,
     the digests of their sources, and for each file of a piece the file of the whole mesh's hull, its cover."""
     assets, originals = {}, {}
-    names, split, covers = {}, {}, {}
-    for reference in sorted({m.attrib["filename"] for m in source.findall(".//mesh")}):
-        path = (urdf.parent / reference).resolve()
-        if not path.is_relative_to(assembly / "assets"):
-            raise ValueError(f"External mesh {reference}")
-        relative = path.relative_to(assembly).as_posix()
-        # MuJoCo's VFS keys are flat. The two wrists have seven matching basenames.
-        name = sha256(relative.encode()).hexdigest()[:16] + "_" + path.name
-        names[reference] = name
-        content = path.read_bytes()
-        originals[relative] = sha256(content).hexdigest()
-        assets["visual_" + name], assets["collision_" + name] = prepare_stl(content, reference)
-        for k, points in enumerate((hulls or {}).get(originals[relative], ())):
-            piece = f"collision_{k:02d}_{name}"
-            assets[piece] = encode_stl(points, convex_hull(points)[1])
-            split.setdefault(reference, []).append(piece)
-            covers[piece] = "collision_" + name
+    vis_names, col_names, split, covers = {}, {}, {}, {}
+    allowed_roots = (assembly / "assets", assembly / "meshes")
+    for role in ("collision", "visual"):
+        for reference in sorted({m.attrib["filename"] for m in source.findall(f".//{role}/geometry/mesh")}):
+            path = (urdf.parent / reference).resolve()
+            if not any(path.is_relative_to(r) for r in allowed_roots):
+                raise ValueError(f"External mesh {reference}")
+            relative = path.relative_to(assembly).as_posix()
+            content = path.read_bytes()
+            digest = sha256(content).hexdigest()
+            originals[relative] = digest
+            prefix = sha256(relative.encode()).hexdigest()[:16]
+            in_assets_stl = path.is_relative_to(assembly / "assets") and path.suffix.lower() == ".stl"
+            if in_assets_stl:
+                base = prefix + "_" + path.name
+                vis_key, col_key = "visual_" + base, "collision_" + base
+                if vis_key not in assets:
+                    assets[vis_key], assets[col_key] = prepare_stl(content, reference)
+                vis_names[reference] = vis_key
+                col_names[reference] = col_key
+            elif role == "collision":
+                col_key = f"collision_{prefix}_{path.stem}.stl"
+                assets[col_key] = prepare_collision_mesh(content, path.suffix.lower(), reference)
+                col_names[reference] = col_key
+            else:
+                vis_key = f"visual_{prefix}_{path.name}"
+                assets[vis_key] = content
+                vis_names[reference] = vis_key
+            if role == "collision" and reference not in split:
+                pieces_pts = (hulls or {}).get(digest, ())
+                if len(pieces_pts) > 1 or (in_assets_stl and len(pieces_pts) >= 1):
+                    for k, points in enumerate(pieces_pts):
+                        hull, hull_faces = convex_hull(points)
+                        remap = np.full(len(points), -1, dtype=np.int32)
+                        remap[hull.vertices] = np.arange(len(hull.vertices), dtype=np.int32)
+                        piece = f"collision_{k:02d}_{prefix}_{path.stem}.stl"
+                        assets[piece] = encode_stl(points[hull.vertices], remap[hull_faces])
+                        split.setdefault(reference, []).append(piece)
+                        covers[piece] = col_names[reference]
     for link in source.findall("link"):
+        children = list(link)
+        visuals = [el for el in children if el.tag == "visual"]
         for collision in link.findall("collision"):
             mesh = collision.find("geometry/mesh")
             pieces = split.get(mesh.attrib["filename"]) if mesh is not None else None
             if not pieces:
                 continue
-            # One collision per piece, each where the whole mesh was.
-            at = list(link).index(collision)
-            link.remove(collision)
+            # Preserve visual geom slot order so prebuilt drawn-part bindings remain aligned.
+            col_pos = list(link).index(collision)
+            vis_pos = list(link).index(visuals[0]) if visuals else len(link)
+            clones = []
             for k, piece in enumerate(pieces):
                 part = copy.deepcopy(collision)
                 part.find("geometry/mesh").set("filename", piece)
-                # The description's names are distinct. robot_mjcf names the model's geoms.
                 if k and part.get("name"):
                     part.set("name", f"{part.get('name')}_{k}")
-                link.insert(at + k, part)
-    for role in ("collision", "visual"):
+                clones.append(part)
+            link.remove(collision)
+            if vis_pos < col_pos:
+                for offset, part in enumerate(clones):
+                    link.insert(col_pos + offset, part)
+            else:
+                link.insert(col_pos, clones[0])
+                for part in clones[1:]:
+                    link.append(part)
+    for role, table in (("collision", col_names), ("visual", vis_names)):
         for mesh in source.findall(f".//{role}/geometry/mesh"):
             if mesh.attrib["filename"] not in covers:
-                mesh.set("filename", role + "_" + names[mesh.attrib["filename"]])
+                mesh.set("filename", table[mesh.attrib["filename"]])
     return assets, originals, covers
 
 
@@ -2668,10 +2751,17 @@ def robot_mjcf(assembly, mount_height, *, urdf=DEFAULT_URDF, hulls=None, fingert
     if (
         mount is None
         or mount.find("parent").get("link") != "base_footprint"
-        or mount.find("child").get("link") != "world"
+        or mount.find("child").get("link") not in ("world", "stand_world")
     ):
         raise ValueError("Missing floor-to-platform installation joint")
     mount.find("origin").set("xyz", f"0 0 {mount_height}")
+    arm_joint_map = {
+        **{f"armL_j{i}": f"left_joint{i}" for i in range(1, 8)},
+        **{f"armR_j{i}": f"right_joint{i}" for i in range(1, 8)},
+    }
+    for joint in source.findall("joint"):
+        if joint.get("name") in arm_joint_map:
+            joint.set("name", arm_joint_map[joint.get("name")])
     # Visuals and collisions can share a CAD part name in URDF. MuJoCo uses a single namespace.
     for link in source.findall("link"):
         for role in ("visual", "collision"):
@@ -2679,13 +2769,15 @@ def robot_mjcf(assembly, mount_height, *, urdf=DEFAULT_URDF, hulls=None, fingert
                 geom.set("name", f"{link.get('name')}_{role}_{i}")
     for element in source.iter():
         for key in ("link", "name"):
-            if element.get(key) == "world":
+            if element.get(key) in ("world", "stand_world"):
                 element.set(key, "platform_world")
+    compiler_attrs = {"fusestatic": "false", "discardvisual": "false"}
+    if torso:
+        compiler_attrs["inertiafromgeom"] = "false"
     ET.SubElement(
         ET.SubElement(source, "mujoco"),
         "compiler",
-        fusestatic="false",
-        discardvisual="false",
+        **compiler_attrs,
     )
     assets, meshes, covers = prepare_meshes(source, assembly, urdf, hulls)
     spec = mujoco.MjSpec.from_string(
@@ -2693,8 +2785,16 @@ def robot_mjcf(assembly, mount_height, *, urdf=DEFAULT_URDF, hulls=None, fingert
     )
     robot = ET.fromstring(spec.to_xml())
     robot.set("model", "ymir_rokae_wuji_5")
+    if torso:
+        robot.find("compiler").attrib.pop("inertiafromgeom", None)
     robot.find("compiler").set("meshdir", "meshes")
     robot.find("compiler").set("texturedir", "meshes")
+    if torso:
+        size_el = robot.find("size")
+        if size_el is None:
+            size_el = ET.Element("size")
+            robot.insert(1, size_el)
+        size_el.set("memory", "32M")
     files = {}
     for mesh in robot.findall("asset/mesh"):
         mesh.set("file", Path(mesh.attrib["file"]).name)
@@ -2713,18 +2813,25 @@ def robot_mjcf(assembly, mount_height, *, urdf=DEFAULT_URDF, hulls=None, fingert
         # A geom is named by its place among the body's geoms. The pieces of one mesh take one place together, the
         # first under the name the whole mesh would have and each further one numbered after it, so that the names
         # of the other geoms do not depend on how many pieces a mesh collides as.
-        place, piece, whole = 0, 0, None
+        place = 0
+        seen_covers = {}
+        bname = body.attrib["name"]
         for geom in body.findall("geom"):
             collision = geom.get("contype") != "0"
             cover = cover_of.get(geom.get("mesh")) if collision else None
-            if cover is not None and cover == whole:
-                piece += 1
-                geom.set("name", f"{body.attrib['name']}_collision_{place - 1}_{piece}")
+            if cover is not None and cover in seen_covers:
+                base_place, piece = seen_covers[cover]
+                seen_covers[cover] = (base_place, piece + 1)
+                geom.set("name", f"{bname}_collision_{base_place}_{piece}")
             else:
-                piece = 0
-                geom.set("name", f"{body.attrib['name']}_{'collision' if collision else 'visual'}_{place}")
+                gname = f"{bname}_{'collision' if collision else 'visual'}_{place}"
+                if torso and not collision and bname in ("torso_link", "head_camera_link") and geom.get("mesh"):
+                    stem = re.sub(r"^visual_[0-9a-f]{16}_", "", geom.attrib["mesh"])
+                    gname = f"{gname}_{stem}"
+                geom.set("name", gname)
+                if cover is not None:
+                    seen_covers[cover] = (place, 1)
                 place += 1
-            whole = cover
             if collision:
                 # Torsional friction, as a soft pad has: two pads then hold an object against turning about the
                 # line between them.
@@ -2732,7 +2839,7 @@ def robot_mjcf(assembly, mount_height, *, urdf=DEFAULT_URDF, hulls=None, fingert
                     contype=str(ROBOT_CONTACT), conaffinity="1", condim="4", group="3", rgba="0 0 0 0"
                 )
                 # The pieces of one mesh share its cover, which the first of them stands for.
-                if not piece:
+                if cover is None or seen_covers[cover][1] == 1:
                     finger_contact(body, geom, cover)
     hands_meet(robot)
     if torso:
@@ -2968,9 +3075,16 @@ def split_visuals(model, robot, assets, objects, finishes, placed=None):
             model.mesh_face[face : face + faces].astype("<u4"),
             model.mesh_facenormal[face : face + faces].astype("<u4"),
         ]
-        entries.append(
-            {"vertices": len(vertices), "normals": len(normals), "faces": int(faces)}
-        )
+        entry = {"vertices": len(vertices), "normals": len(normals), "faces": int(faces)}
+        tex = int(model.mesh_texcoordadr[mesh])
+        if tex >= 0:
+            texcoords = model.mesh_texcoord[tex : tex + model.mesh_texcoordnum[mesh]]
+            parts += [
+                texcoords.astype("<f4"),
+                model.mesh_facetexcoord[face : face + faces].astype("<u4"),
+            ]
+            entry["texcoords"] = len(texcoords)
+        entries.append(entry)
     added, skins = [], []
     for name, part in placed["parts"].items() if placed else ():
         # One normal per vertex.
@@ -3457,8 +3571,23 @@ def actuate(source, world, actuators, robot_config):
             servo = robot_config["arm" if arm else "hand"]["servo"]
             stiffness = servo["stiffnessNmPerRad"]
             hinge = world.find(f'.//joint[@name="{name}"]')
-            hinge.set("armature", str(servo["armatureKgM2"]))
-            if not arm:
+            if arm:
+                hinge.set("armature", str(servo["armatureKgM2"]))
+                # The settings file states what damps an arm joint: its servo. The losses the assembly's URDF gives
+                # it would add to that unstated.
+                if "losses" in robot_config["hand"]:
+                    for passive in ("damping", "frictionloss"):
+                        hinge.attrib.pop(passive, None)
+            elif "losses" in robot_config["hand"]:
+                loss = robot_config["hand"]["losses"]["joints"].get(name)
+                if loss is None:
+                    raise ValueError(f"Missing hand joint loss parameters for {name}")
+                hinge.set("armature", str(loss["armatureKgM2"]))
+                hinge.set("damping", str(loss["dampingNmSPerRad"]))
+                hinge.set("frictionloss", str(loss["frictionlossNm"]))
+                hinge.set("actuatorfrcrange", f"{-effort} {effort}")
+            else:
+                hinge.set("armature", str(servo["armatureKgM2"]))
                 hinge.set("actuatorfrcrange", f"{-effort} {effort}")
             # Arm damping follows from the compiled inertia below.
             ET.SubElement(
