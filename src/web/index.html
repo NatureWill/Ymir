@@ -24,6 +24,9 @@
           <path d="M4 19V9.5a4 4 0 0 1 8 0V19z" />
           <path stroke-dasharray="2.2 2.6" d="M14.5 6.2a4 4 0 0 1 5.5 3.7V19h-4.5" />
         </symbol>
+        <symbol id="i-housing" viewBox="0 0 24 24">
+          <path d="M9 4.5h6v4H9zM6.5 10.5h11L16 19.5H8z" />
+        </symbol>
         <symbol id="i-sound" viewBox="0 0 24 24">
           <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
           <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
@@ -361,8 +364,8 @@
               </div>
             </form>
             <div class="settings-foot">
-              <span class="muted" data-i="settingsNatura1Gateway"></span>
-              <code id="settings-natura-1-origin" class="settings-origin"></code>
+              <span class="muted" data-i="settingsPolicyGateway"></span>
+              <code id="settings-policy-origin" class="settings-origin"></code>
             </div>
           </section>
           <section id="replay-empty" hidden>
@@ -507,7 +510,7 @@
                 <div class="setting" id="policy-row">
                   <span id="policy-label" data-i="policy"></span>
                   <div id="policy" class="segmented single" role="group" aria-labelledby="policy-label">
-                    <button type="button" data-value="natura-1" data-i="natura-1" aria-pressed="true"></button>
+                    <button id="model-policy" type="button" aria-pressed="true"></button>
                   </div>
                   <button id="script-mode" class="outline" data-i="leaveDebug" data-tip="exitDebug" hidden></button>
                 </div>
@@ -528,7 +531,7 @@
                   <span data-i="stopOnSuccess"></span>
                   <input id="stop-on-success" type="checkbox" />
                 </label>
-                <div id="natura-1-settings" hidden>
+                <div id="remote-policy-settings" hidden>
                   <label for="model" data-i="model"></label>
                   <div class="model-row">
                     <select id="model"></select>
@@ -537,8 +540,8 @@
                     </button>
                   </div>
                   <div class="setting ao-toggle-row">
-                    <label class="ao-toggle" for="natura-1-orchestrate" data-tip="aoTitleTip">
-                      <input id="natura-1-orchestrate" type="checkbox" />
+                    <label class="ao-toggle" for="remote-policy-orchestrate" data-tip="aoTitleTip">
+                      <input id="remote-policy-orchestrate" type="checkbox" />
                       <span data-i="aoTitle"></span>
                     </label>
                     <span id="ao-phase-badge" class="ao-phase-badge" data-phase="idle" data-i="aoPhase_idle" hidden></span>
@@ -553,7 +556,7 @@
                   </div>
                   <div class="setting">
                     <span data-i="connection"></span>
-                    <output id="natura-1-status" aria-live="polite"></output>
+                    <output id="remote-policy-status" aria-live="polite"></output>
                   </div>
                   <div class="setting latency-row">
                     <span id="latency-label" data-i="inferenceLatency"></span>
@@ -563,7 +566,7 @@
                       <polyline fill="none" />
                       <circle r="2" />
                     </svg>
-                    <output id="natura-1-latency" aria-labelledby="latency-label" aria-live="off">—</output>
+                    <output id="remote-policy-latency" aria-labelledby="latency-label" aria-live="off">—</output>
                   </div>
                 </div>
               </section>

@@ -1,6 +1,6 @@
-import { base64, bytes64, InputError, policies, type Command, type Workcell } from '../../sim/contract';
+import { base64, bytes64, InputError, type Command, type Workcell } from '../../sim/contract';
 import type { EpisodeSpec } from '../../sim/spec';
-import type { Exposure, Natura1Trace, Sample } from '../../sim/recording';
+import type { Exposure, RemotePolicyTrace, Sample } from '../../sim/recording';
 import {
   publicationCount,
   stationController,
@@ -8,7 +8,7 @@ import {
   tcanvasController,
   type Actuator,
   type Geometry,
-  type Natura1Controller,
+  type RemotePolicyController,
 } from './controller';
 import {
   actionRow,
@@ -16,13 +16,14 @@ import {
   blockState,
   bootstrap,
   checkProfile,
-  geometryHash,
+  geometryDigest,
   history,
   historyAtStride,
   jointRows,
   pchipBlock,
   publicationTicks,
 } from './profile';
+import { brandLabel, isJointPchip, jointPchipProfiles } from './registry';
 import type { Exchange } from './transport';
 import { actionBytes, checkJpeg, floatRows, floats, mask, requirePrompt, serviceMetadata, sessionId } from './wire';
 
@@ -41,7 +42,7 @@ export interface EpisodeHost {
   startExpose?: (options?: ExposeOptions) => Promise<HostExposure>;
 }
 export type ConnectionState = 'idle' | 'connecting' | 'inferencing' | 'connected' | 'ended' | 'fault';
-export type Natura1InferenceMode = 'sync' | 'async';
+export type RemotePolicyInferenceMode = 'sync' | 'async';
 export type Connect = (signal: AbortSignal, lost: (error: Error) => void) => Promise<Exchange>;
 // What the run does when the Episode reaches the end of its confirmed segment.
 type Stage = 'ask' | 'apply' | 'hold';
@@ -60,14 +61,14 @@ interface AsyncFlight {
   promise: Promise<{ raw: Uint8Array; action: number[][]; requestMs: number; sessionId: bigint }>;
 }
 
-export class Natura1Failure extends Error {
+export class RemotePolicyFailure extends Error {
   constructor(
     public tick: number,
     public cleanup: string,
     cause: unknown
   ) {
     super(
-      'Natura-1 at tick ' +
+      `${brandLabel()} at tick ` +
         tick +
         ' (cleanup ' +
         cleanup +
@@ -76,9 +77,9 @@ export class Natura1Failure extends Error {
     );
   }
 }
-export class Natura1Run {
+export class RemotePolicyRun {
   tick = 0;
-  trace?: Natura1Trace;
+  trace?: RemotePolicyTrace;
   asyncActive = false;
   lastSpliceWaitMs?: number;
   private socket?: Exchange;
@@ -114,7 +115,7 @@ export class Natura1Run {
   private lost?: Error;
   private abort = new AbortController();
   private readonly prompt: string;
-  private controller: Natura1Controller;
+  private controller: RemotePolicyController;
   private readonly actuator: Actuator;
   cleanup: 'no-session' | 'unconfirmed' | 'session_ended' = 'no-session';
   constructor(
@@ -127,15 +128,15 @@ export class Natura1Run {
     private host: EpisodeHost,
     private connect: Connect,
     private status: (state: ConnectionState) => void = () => {},
-    private renderer: Natura1Trace['renderer'] = 'ymir-studio@1',
-    private mode: Natura1InferenceMode = 'sync'
+    private renderer: RemotePolicyTrace['renderer'] = 'ymir-studio@1',
+    private mode: RemotePolicyInferenceMode = 'sync'
   ) {
     this.prompt = requirePrompt(task.prompt);
     this.controller = stationController(spec, geometry, initial.targets);
     checkProfile(spec);
-    if (initial.tick !== 0) throw new Error('Natura-1 requires a fresh Episode');
+    if (initial.tick !== 0) throw new Error(`${brandLabel()} requires a fresh Episode`);
     if (task.horizonTicks <= this.controller.wait(0))
-      throw new InputError('/horizonTicks', 'Natura-1 needs a time limit longer than its bootstrap reply wait');
+      throw new InputError('/horizonTicks', `${brandLabel()} needs a time limit longer than its bootstrap reply wait`);
     this.measured = initial.joints;
     const run = this;
     this.actuator = {
@@ -201,8 +202,8 @@ export class Natura1Run {
       this.frameHeight = meta.frameHeight;
       this.blockState = meta.blockState;
       if (meta.frameHeight === 384) {
-        if (this.spec.station.controller !== policies.natura1.profile)
-          throw new Error(`T-Canvas 448×384 requires a ${policies.natura1.profile} station`);
+        if (!isJointPchip(this.spec.station.controller))
+          throw new Error(`T-Canvas 448×384 requires a ${jointPchipProfiles[0]} station`);
         if (this.mode === 'async' && meta.blockState) {
           await this.startAsyncSession(meta.anchor);
           return;
@@ -220,7 +221,7 @@ export class Natura1Run {
         ...this.controller.header,
         protocol: 10,
         model: this.model,
-        geometrySha256: geometryHash,
+        geometrySha256: geometryDigest(this.geometry),
         sensor: this.frameHeight === 384 ? 'tcanvas_rgb' : 'head_rgb',
         ...(this.blockState && { blockState: true }),
         renderer: this.renderer,
@@ -239,7 +240,7 @@ export class Natura1Run {
     const trace = this.trace!,
       step = trace.blocks.length,
       frames = this.frames;
-    if (frames.length !== (step ? 4 : 1)) throw new Error('Incomplete Natura-1 observation window');
+    if (frames.length !== (step ? 4 : 1)) throw new Error(`Incomplete ${brandLabel()} observation window`);
     this.status('inferencing');
     if (!step) this.pendingBootstrap = true;
     const prefixAction =
@@ -271,13 +272,13 @@ export class Natura1Run {
     // A custom Exchange can omit wire timing and use its request call as the boundary.
     const requestMs = transportMs ?? performance.now() - sent;
     if (reply.type !== 'action')
-      throw new Error('Natura-1 returned ' + reply.type + (reply.code ? ' ' + reply.code : ''));
+      throw new Error(`${brandLabel()} returned ` + reply.type + (reply.code ? ' ' + reply.code : ''));
     const id = sessionId(reply.session_id);
-    if (this.id !== undefined && this.id !== id) throw new Error('Mismatched Natura-1 session_id');
+    if (this.id !== undefined && this.id !== id) throw new Error(`Mismatched ${brandLabel()} session_id`);
     this.id = id;
     trace.sessionId = String(id);
     this.pendingBootstrap = false;
-    if (sessionId(reply.step_id) !== BigInt(step)) throw new Error('Mismatched Natura-1 step_id');
+    if (sessionId(reply.step_id) !== BigInt(step)) throw new Error(`Mismatched ${brandLabel()} step_id`);
     const raw = actionBytes(reply.action),
       action = floatRows(raw, 8, 81);
     if (this.stopped) return;
@@ -334,7 +335,7 @@ export class Natura1Run {
     checkJpeg(bytes64(frame.jpeg), this.frameHeight);
     this.frameByTick.set(frame.tick, { tick: frame.tick, jpeg: frame.jpeg });
   }
-  private async startAsyncSession(anchor: Natura1Trace['anchor']) {
+  private async startAsyncSession(anchor: RemotePolicyTrace['anchor']) {
     this.asyncActive = true;
     this.socketB = await this.connect(this.abort.signal, (error) => {
       this.lost = error;
@@ -353,7 +354,7 @@ export class Natura1Run {
       heldCommand: [...this.initial.joints],
       protocol: 10,
       model: this.model,
-      geometrySha256: geometryHash,
+      geometrySha256: geometryDigest(this.geometry),
       sensor: 'tcanvas_rgb',
       blockState: true,
       mode: 'async',
@@ -386,13 +387,13 @@ export class Natura1Run {
     });
     const requestMs = transportMs ?? performance.now() - sent;
     if (reply.type !== 'action')
-      throw new Error('Natura-1 returned ' + reply.type + (reply.code ? ' ' + reply.code : ''));
+      throw new Error(`${brandLabel()} returned ` + reply.type + (reply.code ? ' ' + reply.code : ''));
     const idA = sessionId(reply.session_id);
     this.id = idA;
     this.trace.sessionId = String(idA);
     this.pendingBootstrap = false;
     this.stepA = 1;
-    if (sessionId(reply.step_id) !== 0n) throw new Error('Mismatched Natura-1 step_id (A)');
+    if (sessionId(reply.step_id) !== 0n) throw new Error(`Mismatched ${brandLabel()} step_id (A)`);
     const raw = actionBytes(reply.action);
     const action = floatRows(raw, 8, 81);
     if (this.stopped) return;
@@ -504,20 +505,20 @@ export class Natura1Run {
         .then((reply) => {
           const requestMs = transportMs ?? performance.now() - sent;
           if (reply.type !== 'action')
-            throw new Error('Natura-1 returned ' + reply.type + (reply.code ? ' ' + reply.code : ''));
+            throw new Error(`${brandLabel()} returned ` + reply.type + (reply.code ? ' ' + reply.code : ''));
           const sid = sessionId(reply.session_id);
           if (phase === 'A') {
-            if (this.id !== undefined && this.id !== sid) throw new Error('Mismatched Natura-1 session_id (A)');
+            if (this.id !== undefined && this.id !== sid) throw new Error(`Mismatched ${brandLabel()} session_id (A)`);
             this.id = sid;
             this.stepA++;
           } else {
-            if (this.idB !== undefined && this.idB !== sid) throw new Error('Mismatched Natura-1 session_id (B)');
+            if (this.idB !== undefined && this.idB !== sid) throw new Error(`Mismatched ${brandLabel()} session_id (B)`);
             this.idB = sid;
             this.pendingBootstrapB = false;
             this.stepB++;
           }
           if (sessionId(reply.step_id) !== BigInt(step))
-            throw new Error(`Mismatched Natura-1 step_id (${phase})`);
+            throw new Error(`Mismatched ${brandLabel()} step_id (${phase})`);
           const raw = actionBytes(reply.action);
           const action = floatRows(raw, 8, 81);
           record.settled = true;
@@ -575,7 +576,7 @@ export class Natura1Run {
   }
   advance(count: number, paused: () => boolean = () => false): Promise<void> {
     if (!Number.isSafeInteger(count) || count < 0 || this.active || this.stopped || this.closing)
-      return Promise.reject(new Error('Invalid or concurrent Natura-1 advance'));
+      return Promise.reject(new Error(`Invalid or concurrent ${brandLabel()} advance`));
     const target = Math.min(this.tick + count, this.task.horizonTicks);
     this.active = this.drive(target, paused).finally(() => {
       this.active = undefined;
@@ -608,7 +609,7 @@ export class Natura1Run {
           : Math.min(target, this.endTick, this.exposures[0] ?? Infinity);
         const sample = await this.host.advance(next - this.tick);
         if (sample.tick > next || (!sample.done && sample.tick !== next))
-          throw new Error('Natura-1 and Episode clocks diverged');
+          throw new Error(`${brandLabel()} and Episode clocks diverged`);
         this.tick = sample.tick;
         this.measured = sample.joints;
         if (sample.done) {
@@ -652,7 +653,7 @@ export class Natura1Run {
       if (this.stopped && this.id === undefined && !this.pendingBootstrap && this.cleanup === 'no-session')
         return;
       this.status('fault');
-      throw new Natura1Failure(this.tick, this.cleanup, error);
+      throw new RemotePolicyFailure(this.tick, this.cleanup, error);
     }
   }
   private finish() {
@@ -706,7 +707,7 @@ export class Natura1Run {
     try {
       await this.finish();
     } catch (error) {
-      throw new Natura1Failure(this.tick, this.cleanup, error);
+      throw new RemotePolicyFailure(this.tick, this.cleanup, error);
     }
   }
 }

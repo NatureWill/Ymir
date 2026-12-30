@@ -3,6 +3,7 @@ import {
   checkCommands,
   checkedHorizon,
   horizonRange,
+  isRemotePolicy,
   policies,
   sampleStride,
   type Command,
@@ -10,12 +11,13 @@ import {
   type Vec3,
 } from './contract';
 import { AppendedActions, type ActionSource } from './controllers/actions';
+import { brandLabel } from '../policy/remote-policy/registry';
 import type { Dynamics } from '../physics/backend';
 import { checkGripEngine, type GloveGrip } from '../physics/glove-grip';
 import type { Physics } from '../physics/mujoco';
 import { Executors } from '../robot/executors';
 import type { Measurement } from './measurement';
-import type { ContactEvent, Natura1Trace, Recording, Result, Sample } from './recording';
+import { recordingFormat, traceField, type ContactEvent, type RemotePolicyTrace, type Recording, type Result, type Sample } from './recording';
 import type { Goal } from './rules';
 import type { Outcome } from './scoring';
 import type { EpisodeSpec } from './spec';
@@ -30,7 +32,7 @@ export interface EpisodeOptions {
   endAfterSuccess?: EndAfterSuccessOptions;
   // Builds the controller once the world holds the episode's scene, which a controller may read as it is made.
   controller: (world: Physics, initial: Vec3[]) => ActionSource;
-  // What the recording names the controller by. A Natura-1 run also keeps the measured joints of every tick.
+  // What the recording names the controller by. A remote policy run also keeps the measured joints of every tick.
   policy: PolicyProfile;
   // Builds what judges the episode, by the goal the recording names. An episode without them runs and reports no
   // verdict.
@@ -40,8 +42,8 @@ export interface EpisodeOptions {
   capture?: boolean;
   // Runs without stopping at a time limit (for interactive sandbox teleoperation).
   unlimited?: boolean;
-  // The model trace of the Natura-1 run a replay reproduces.
-  natura1?: Natura1Trace;
+  // The session trace of the remote policy run a replay reproduces.
+  trace?: RemotePolicyTrace;
   // The engine that integrates the episode, when it is not the world itself. It is opened on the world's package.
   dynamics?: Dynamics;
   // The grip of the hands, in place of the package's. Only the world itself integrates with one.
@@ -59,7 +61,7 @@ export class Episode {
   private readonly endAfterSuccess?: EndAfterSuccessOptions;
   private firstSuccessTick?: number;
   private readonly goal?: Goal;
-  private readonly provenance?: Natura1Trace;
+  private readonly provenance?: RemotePolicyTrace;
   private readonly gloveGrip?: GloveGrip;
   // Start positions of the objects.
   readonly initial: Vec3[];
@@ -99,7 +101,7 @@ export class Episode {
     this.horizonTicks = unlimited ? horizonRange.maximum : checkedHorizon(spec.horizonTicks);
     this.policy = policy;
     this.goal = options.goal;
-    this.provenance = options.natura1;
+    this.provenance = options.trace;
     this.dynamics = dynamics;
     this.gloveGrip = options.gloveGrip;
     if (dynamics !== world) checkGripEngine(this.gloveGrip, dynamics.backend.id);
@@ -109,7 +111,7 @@ export class Episode {
     // the catalog object it names as its asset.
     world.scene(ground, objects, this.gloveGrip);
     if (dynamics !== world) dynamics.scene(ground, objects);
-    if (capture && policy.id === 'natura-1')
+    if (capture && isRemotePolicy(policy))
       this.measurements = new DataView(new ArrayBuffer((this.horizonTicks + 1) * world.spec.joints.length * 8));
     this.initial = objects.map((o) => o.positionM);
     this.controller = options.controller(world, this.initial);
@@ -142,7 +144,7 @@ export class Episode {
       !Number.isSafeInteger(until) ||
       until > this.horizonTicks
     )
-      throw new Error('Invalid Natura-1 action boundary');
+      throw new Error(`Invalid ${brandLabel()} action boundary`);
     checkCommands(commands, until, this.world.spec);
     this.controller.append(commands, until);
   }
@@ -260,22 +262,22 @@ export class Episode {
   }
   // Non-destructive recording snapshot up to the current tick, for exporting an unlimited sandbox session
   // or a multi-subtask / early-completed orchestrated run (`asActions` keeps exact issued targets for bit-for-bit replay).
-  snapshot(natura1 = this.provenance, asActions = false): Recording {
+  snapshot(trace = this.provenance, asActions = false): Recording {
     if (!this.capture) throw new Error('Recording requires a captured episode');
     if (this.tick < 1 || this.tick > horizonRange.maximum)
       throw new Error(`Recording requires between 1 and ${horizonRange.maximum} ticks`);
-    if (!asActions && this.policy.id === 'natura-1' && !natura1?.sessionEnded)
+    if (!asActions && isRemotePolicy(this.policy) && !trace?.sessionEnded)
       throw new Error('Recording requires session_ended');
     const samples =
       this.samples.at(-1)?.tick === this.tick ? [...this.samples] : [...this.samples, this.sample()];
-    const includeNatura1 = !asActions && Boolean(natura1 && this.measurements);
+    const includeTrace = !asActions && Boolean(trace && this.measurements);
     return {
-      format: 'ymir-episode@1',
+      format: recordingFormat(),
       ...(this.dynamics !== this.world && { physics: this.dynamics.backend }),
       ...(this.gloveGrip && { gloveGrip: this.gloveGrip }),
-      ...(includeNatura1 && natura1 && this.measurements
+      ...(includeTrace && trace && this.measurements
         ? {
-            natura1,
+            ...traceField(trace),
             measuredJoints: {
               dtype: '<f8' as const,
               shape: [this.tick + 1, this.world.spec.joints.length] as [number, number],
@@ -294,16 +296,16 @@ export class Episode {
       result: this.result(),
     };
   }
-  recording(natura1 = this.provenance): Recording {
+  recording(trace = this.provenance): Recording {
     if (!this.done || !this.capture) throw new Error('Recording requires a completed captured episode');
-    if (this.policy.id === 'natura-1' && !natura1?.sessionEnded) throw new Error('Recording requires session_ended');
+    if (isRemotePolicy(this.policy) && !trace?.sessionEnded) throw new Error('Recording requires session_ended');
     return {
-      format: 'ymir-episode@1',
+      format: recordingFormat(),
       ...(this.dynamics !== this.world && { physics: this.dynamics.backend }),
       ...(this.gloveGrip && { gloveGrip: this.gloveGrip }),
-      ...(natura1 && this.measurements
+      ...(trace && this.measurements
         ? {
-            natura1,
+            ...traceField(trace),
             measuredJoints: {
               dtype: '<f8' as const,
               shape: [this.tick + 1, this.world.spec.joints.length] as [number, number],

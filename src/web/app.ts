@@ -6,31 +6,37 @@ import {
   type DriftPolicy,
 } from './agent-panel';
 import { ModelPicker } from './model-picker';
-import { Natura1OrchestratorUI } from './natura-1-orchestrator-ui';
+import { RemotePolicyOrchestratorUI } from './remote-policy-orchestrator-ui';
 import { PromptRewriterUI } from './prompt-rewriter-ui';
 import { SceneBuilderUI } from './scene-builder-ui';
 import { SettingsModal } from './settings-modal';
 import { ObjectThumbnailRenderer } from './thumbnails';
 import { VlmSettingsStore } from './vlm-settings';
 import type { Backend } from '../physics/backend';
-import { trainingGeometry } from '../policy/natura-1/profile';
+import { trainingGeometry } from '../policy/remote-policy/profile';
+import { brandLabel, isRemotePolicyId } from '../policy/remote-policy/registry';
 import {
-  Natura1Run,
+  RemotePolicyRun,
   type ConnectionState,
   type EpisodeHost,
   type ExposeOptions,
-} from '../policy/natura-1/run';
-import { dial, SocketExchange } from '../policy/natura-1/transport';
-import { modelRoute } from '../policy/natura-1/wire';
+} from '../policy/remote-policy/run';
+import { dial, SocketExchange } from '../policy/remote-policy/transport';
+import { modelRoute } from '../policy/remote-policy/wire';
 import {
   canonical,
   horizonRange,
   assetOf,
   catalogEntry,
   isObject,
+  isRemotePolicy,
+  readInstallation,
   readTaskPrompt,
+  teacherStyles,
   ticksFromSeconds,
   type Command,
+  type Installation,
+  type PolicyProfile,
   type TeacherStyle,
   type Vec3,
   type Workcell,
@@ -46,13 +52,14 @@ import type {
   TeleopSide,
   TeleopTargetSide,
 } from '../task/teleop';
-import type { Natura1Trace, Recording } from '../sim/recording';
+import type { RemotePolicyTrace, Recording } from '../sim/recording';
 import { primaryObject } from '../sim/rules';
 import { tableOf } from '../sim/scene';
 import { robotOf, seedsOf, withTaskPrompt } from '../task/task';
 import { lanes } from './activity';
 import type {} from './automation';
 import { control, externalAgentHolds, operatorBlocked, operatorMay } from './control-lock';
+import { applyInstallation, workbenchFeatures } from './features';
 import { goalText, resultMetric, wording } from './goals';
 import { locales, type Key } from './locale';
 import { KeySounds } from './sound';
@@ -63,7 +70,7 @@ import { TeleopRemote } from './teleop-remote';
 import type { GizmoHit, OverlayDensity } from './teleop-overlay';
 import { isViewportRenderer } from './viewport';
 import { loadHousing, type Shell } from './robot-housing';
-import { loadWood095, type Wood095 } from '../render/studio';
+import { loadTableLook, type TableLook } from '../render/studio';
 import { WorkcellView, type CameraPreset, type ViewMode } from './view';
 
 function el<T extends HTMLElement = HTMLElement>(id: string) {
@@ -88,7 +95,10 @@ let opening = 'stack-blocks';
 const presets: Record<string, unknown> = {},
   presetNames: Record<string, Key> = {};
 function listPresets(robot: string) {
-  const tasks = listed.filter((e) => e.task.robot === robot);
+  // The listed tasks of this robot, or those of them the workbench is configured to show.
+  const shown = workbenchFeatures().builtinTaskIds;
+  const tasks = listed.filter((e) => e.task.robot === robot && (!shown || shown.includes(e.task.id)));
+  if (!tasks.length) throw new Error(`The workbench lists no task for ${robot}`);
   if (!tasks.some((e) => e.task.id === opening)) opening = tasks[0].task.id;
   tasks.sort((a, b) => Number(b.task.id === opening) - Number(a.task.id === opening));
   for (const e of tasks) {
@@ -103,7 +113,7 @@ const recentTasksStorage = 'ymir-recent-tasks';
 const compactTaskThreshold = 6;
 let imported: { key: string; input: unknown }[] = [];
 const tasksForOtherWorkcells: unknown[] = [];
-type TaskFilter = 'all' | 'recent' | 'imported';
+type TaskFilter = 'all' | 'recent' | 'imported' | 'teacher';
 let recentTasks: string[] = (() => {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(recentTasksStorage) ?? '[]');
@@ -117,15 +127,19 @@ let pickerQuery = '';
 let pickerActiveKey = '';
 let pickerRows: { key: string; input: unknown }[] = [];
 let view: WorkcellView,
-  // The work surface's decoded maps, which every view of the page is built from.
-  wood: Wood095,
-  // The decorative housing every view of the page shows in Orbit. Undefined when it could not be loaded.
+  // The decoded maps of the work surface's look, which every view of the page is built from. Undefined where the
+  // workcell profile names no look.
+  look: TableLook | undefined,
+  // The decorative housing every view of the page shows in Orbit. Undefined when the profile has none or it could
+  // not be loaded.
   shell: Shell | undefined,
+  // The installation of the workcell profile the build was made for.
+  installation: Installation,
   spec: Workcell,
   session: Session,
   current: Frame,
   mode: ViewMode = 'orbit';
-let remote: Natura1Run | undefined,
+let remote: RemotePolicyRun | undefined,
   connection: ConnectionState = 'idle';
 let playing = false,
   generation = 0,
@@ -162,7 +176,7 @@ let settingsModal: SettingsModal | undefined;
 let agentModelPicker: ModelPicker | undefined;
 let sceneBuilder: SceneBuilderUI | undefined;
 let promptRewriter: PromptRewriterUI | undefined;
-let natura1Orchestrator: Natura1OrchestratorUI | undefined;
+let policyOrchestrator: RemotePolicyOrchestratorUI | undefined;
 let orchestratorUntilTick = 0;
 let thumbnailRenderer: ObjectThumbnailRenderer | undefined;
 let syncAgentVlmSummary: () => void = () => {};
@@ -201,14 +215,66 @@ let teleopDrag:
     }
   | undefined;
 let teleopHoverGizmo: GizmoHit | undefined;
-// How the workbench opens a run: with the station's model policy, by teleoperation, or without a policy, playing the
-// joint targets Script debug edits. It offers no teacher. A teacher drives only the run automation asks one for and
-// the replay of a recording, and the run the operator opens next takes the model policy.
-type Mode = 'natura-1' | 'teleop' | 'actions';
+// How the workbench opens a run: with the station's model policy, with the task's teacher, by teleoperation, or
+// without a policy, playing the joint targets Script debug edits. It offers a teacher only where its features say
+// so. Otherwise a teacher drives only the run automation asks one for and the replay of a recording, and the run the
+// operator opens next takes the model policy.
+type Mode = 'remote-policy' | 'teacher' | 'teleop' | 'actions';
 const modeOf = ({ policy }: Session): Mode =>
-  policy.id === 'teleop' ? 'teleop' : policy.id === 'hold' || policy.id === 'actions' ? 'actions' : 'natura-1';
-// The policy Evaluation runs.
-const evaluationPolicy = 'natura-1';
+  policy.id === 'teleop'
+    ? 'teleop'
+    : policy.id === 'hold' || policy.id === 'actions'
+      ? 'actions'
+      : policy.id === 'teacher' && workbenchFeatures().teacher
+        ? 'teacher'
+        : 'remote-policy';
+// The policy Evaluation runs unless the operator chooses the teacher.
+const evaluationPolicy = 'remote-policy';
+// The name a policy shows under: the brand's for the model policy, and the locale's for the others.
+const policyName = (policy: PolicyProfile) => (isRemotePolicy(policy) ? workbenchFeatures().policyLabel : t(policy.id as Key));
+// Whether a task has a teacher the operator may choose: it is scored, and a teacher is registered for it.
+const teachable = (input: unknown) => isObject(input) && isObject(input.success) && teaches(String(input.id));
+// The policy a button of the policy row chooses: the task's teacher, or the model policy.
+const choiceOf = (button: HTMLElement): Mode => (button.dataset.value === 'teacher' ? 'teacher' : 'remote-policy');
+// The teacher's controls of Evaluate, which exist only where the workbench offers teachers: its choice beside the
+// model policy, and the row of its styles below the policy row.
+function mountTeacherControls() {
+  el('model-policy').dataset.value = workbenchFeatures().policyId;
+  if (!workbenchFeatures().teacher || document.getElementById('teacher-style-row')) return;
+  const choice = document.createElement('button');
+  choice.type = 'button';
+  choice.dataset.value = choice.dataset.i = 'teacher';
+  choice.setAttribute('aria-pressed', 'false');
+  el('policy').append(choice);
+  const row = document.createElement('div'),
+    label = document.createElement('span'),
+    styles = document.createElement('div');
+  row.className = 'setting';
+  row.id = 'teacher-style-row';
+  row.hidden = true;
+  label.id = 'teacher-style-label';
+  label.dataset.i = 'teacherStyle';
+  styles.id = 'teacher-style';
+  styles.className = 'segmented';
+  styles.setAttribute('role', 'group');
+  styles.setAttribute('aria-labelledby', label.id);
+  for (const [style, key] of [
+    ['baseline', 'teacherStyleBaseline'],
+    ['human', 'teacherStyleHuman'],
+  ] as const) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.style = style;
+    button.dataset.i = key;
+    styles.append(button);
+  }
+  row.append(label, styles);
+  el('policy-row').after(row);
+}
+// The style the operator's teacher runs take, kept in this browser.
+let teacherStyle: TeacherStyle = localStorage.getItem('ymir-teacher-style') === 'human' ? 'human' : 'baseline';
+// The decorative housing shows until the operator hides it in this browser, where the workbench lets them.
+let housingShown = localStorage.getItem('ymir-housing') !== 'off';
 // The command ghost stays on until the evaluator turns it off in this browser.
 let ghost = localStorage.getItem('ymir-ghost') !== 'off';
 // Keys sound as they go down until the evaluator mutes them in this browser.
@@ -270,12 +336,13 @@ worker.onmessage = ({ data: { id, reply } }: MessageEvent<Envelope>) => {
   if (!id && reply.type === 'ready') {
     view.dispose();
     spec = reply.spec;
-    view = new WorkcellView(el<HTMLCanvasElement>('canvas'), reply.geometry, spec, wood, shell);
+    view = new WorkcellView(el<HTMLCanvasElement>('canvas'), reply.geometry, spec, look, shell);
     configureRenderer();
     view.inset = viewportInsets();
     view.setHeadInset(viewportInsets());
     view.onDraw = placeChip;
     view.setGhost(ghost);
+    setHousing(housingShown, false);
     view.setMode(mode);
   }
   if (reply.type === 'frame') showFrame(reply.frame);
@@ -444,10 +511,13 @@ function renderTaskPicker(scrollCurrent = false) {
   const byKey = new Map(all.map((r) => [r.key, r]));
   const recentRows = recentTasks.map((k) => byKey.get(k)).filter((r): r is { key: string; input: unknown } => !!r);
   const importedRows = all.filter((r) => r.key.startsWith('file:'));
+  // The tasks a teacher performs, where the workbench offers teachers.
+  const teacherRows = workbenchFeatures().teacher ? all.filter((r) => teachable(r.input)) : [];
   const filters: { id: TaskFilter; label: string; count: number }[] = [
     { id: 'all', label: t('filterAll'), count: all.length },
     ...(recentRows.length ? [{ id: 'recent' as const, label: t('filterRecent'), count: recentRows.length }] : []),
     ...(importedRows.length ? [{ id: 'imported' as const, label: t('filterImported'), count: importedRows.length }] : []),
+    ...(teacherRows.length ? [{ id: 'teacher' as const, label: t('filterTeacher'), count: teacherRows.length }] : []),
   ];
   if (!filters.some((f) => f.id === pickerFilter)) pickerFilter = 'all';
   el('task-filters').replaceChildren(
@@ -461,7 +531,14 @@ function renderTaskPicker(scrollCurrent = false) {
       return btn;
     }),
   );
-  const base = pickerFilter === 'recent' ? recentRows : pickerFilter === 'imported' ? importedRows : all;
+  const base =
+    pickerFilter === 'recent'
+      ? recentRows
+      : pickerFilter === 'imported'
+        ? importedRows
+        : pickerFilter === 'teacher'
+          ? teacherRows
+          : all;
   const tokens = pickerQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   pickerRows = tokens.length
     ? base.filter(({ key, input }) => {
@@ -516,6 +593,12 @@ function renderTaskPicker(scrollCurrent = false) {
         const b = document.createElement('span');
         b.className = 'tpk-badge imported';
         b.textContent = t('importedBadge');
+        badges.append(b);
+      }
+      if (teacherRows.some((r) => r.key === key)) {
+        const b = document.createElement('span');
+        b.className = 'tpk-badge teacher';
+        b.textContent = t('teacherBadge');
         badges.append(b);
       }
       if (key === presetId) {
@@ -675,7 +758,7 @@ function activeFrame() {
   return current;
 }
 function evaluationLocked() {
-  const finished = Boolean(current?.done || (liveNatura1() && natura1Orchestrator?.isCompleted));
+  const finished = Boolean(current?.done || (liveRemotePolicy() && policyOrchestrator?.isCompleted));
   return (
     workspace === 'evaluation' &&
     current &&
@@ -692,22 +775,22 @@ function setupLocked() {
 function setupProblem(): Key | undefined {
   if (workspace !== 'evaluation') return;
   if (!limitField().validity.valid) return 'invalidLimit';
-  const natura1 = liveNatura1();
-  if (natura1 || promptDrafts.has(presetId)) {
+  const remotePolicy = liveRemotePolicy();
+  if (remotePolicy || promptDrafts.has(presetId)) {
     try {
-      if (!readTaskPrompt(selectedPrompt()) && natura1) return 'needPrompt';
+      if (!readTaskPrompt(selectedPrompt()) && remotePolicy) return 'needPrompt';
     } catch {
       return 'promptTooLong';
     }
   }
-  if (!natura1) return;
+  if (!remotePolicy) return;
   if (!trustedOrigin) return 'relayNeeded';
   if (modelProblem) return modelProblem;
   if (!modelField().value) return 'needModel';
 }
 async function refreshModels() {
   const ticket = ++listing;
-  const reply = await fetch('/natura-1/models', { cache: 'no-store' })
+  const reply = await fetch(workbenchFeatures().routePrefix + '/models', { cache: 'no-store' })
     .then(async (r) => ({ ok: r.ok, body: await r.json() }))
     .catch(() => ({ ok: false, body: { error: 'gatewayUnreachable' } }));
   if (ticket !== listing) return;
@@ -734,7 +817,10 @@ const closeProblems: Record<string, Key> = {
   4503: 'modelTimeout',
 };
 function explain(error: unknown) {
-  const code = error instanceof Error ? /Natura-1 disconnected \((4\d{3})\)/.exec(error.message)?.[1] : undefined;
+  // The transport reports the relay's close code after the brand's name.
+  const closed = `${brandLabel()} disconnected (`;
+  const at = error instanceof Error ? error.message.indexOf(closed) : -1;
+  const code = at < 0 ? undefined : /^4\d{3}(?=\))/.exec((error as Error).message.slice(at + closed.length))?.[0];
   return code && closeProblems[code] ? new Error(t(closeProblems[code])) : error;
 }
 function setControlDock(open: boolean, store = true) {
@@ -821,19 +907,32 @@ function populate() {
   );
   const debug = !replay && !teleop && !agent && modeOf(session) === 'actions';
   el('policy-label').textContent = t(debug ? 'scriptDebug' : 'policy');
-  // The policy row names the model policy while it runs the evaluation. Script debug puts its exit there instead.
-  el('policy').hidden = policy.id !== evaluationPolicy;
+  // The policy row names the policy that runs the evaluation: the model policy, beside the task's teacher where the
+  // workbench offers teachers. Script debug puts its exit there instead.
+  // A teacher's run that automation hands a workbench without teachers shows no policy to choose.
+  const { teacher: teachers, policyLabel } = workbenchFeatures(),
+    chosen = isRemotePolicy(policy) ? 'remote-policy' : teachers && policy.id === 'teacher' ? 'teacher' : undefined;
+  el('policy').hidden = chosen === undefined;
+  el('policy').classList.toggle('single', !teachers);
+  el('model-policy').textContent = policyLabel;
+  for (const button of el('policy').querySelectorAll<HTMLButtonElement>('button'))
+    button.setAttribute('aria-pressed', String(choiceOf(button) === chosen));
+  // The teacher's style, while the task's teacher runs the evaluation.
+  const styles = document.getElementById('teacher-style-row');
+  if (styles) styles.hidden = replay || teleop || agent || chosen !== 'teacher';
+  for (const button of styles?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+    button.setAttribute('aria-pressed', String(button.dataset.style === ('style' in policy ? 'human' : 'baseline')));
   el('script-mode').hidden = el('script-editor').hidden = !debug;
   el<HTMLInputElement>('script-debug').checked = debug;
   el('debug-row').hidden = replay || teleop || agent;
-  el('natura-1-settings').hidden = !liveNatura1();
+  el('remote-policy-settings').hidden = !liveRemotePolicy();
   el('record-model-row').hidden = !replay || !session.model;
   if (replay) {
     el('record-name').textContent = replayName || task.id;
     el('record-task').textContent = task.id;
     el('record-model').textContent = session.model ?? '';
     el('replay-meta').textContent = [
-      t(policy.id),
+      policyName(policy),
       t('seed') + ' ' + session.seed,
       seconds(session.horizonTicks) + ' s',
     ].join(' · ');
@@ -900,7 +999,7 @@ function drawActivity(frame: Frame) {
     ctx.fillRect(0, lane * pitch, width, band);
     ctx.drawImage(activityRows, 0, lane, rows, 1, 0, lane * pitch, width, band);
   }
-  // Entry and action block starts of a Natura-1 run cut the lanes.
+  // Entry and action block starts of a model policy run cut the lanes.
   const trace = session.replay ? undefined : remote?.trace;
   const marks =
     session.marks ??
@@ -964,6 +1063,32 @@ function setSound(on: boolean) {
   localStorage.setItem('ymir-sound', on ? 'on' : 'off');
   el('sound').setAttribute('aria-pressed', String(on));
   sounds.mute(!on);
+}
+// The control that shows or hides the decorative housing, which exists only where the workbench lets the operator
+// choose: beside the command ghost's, among the view tools.
+function mountHousingToggle() {
+  if (workbenchFeatures().housingMode !== 'toggle' || document.getElementById('housing')) return;
+  const toggle = document.createElement('button');
+  toggle.id = 'housing';
+  toggle.className = 'icon';
+  toggle.dataset.tip = 'housing';
+  toggle.title = t('housing');
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.innerHTML = '<svg><use href="#i-housing" /></svg>';
+  toggle.addEventListener('click', () => setHousing(!housingShown));
+  el('ghost').after(toggle);
+}
+// Shows or hides the decorative housing of the Orbit view. Where the workbench always shows it, it stays shown.
+function setHousing(on: boolean, store = true) {
+  const { housingMode } = workbenchFeatures();
+  housingShown = on;
+  if (store) localStorage.setItem('ymir-housing', on ? 'on' : 'off');
+  const toggle = document.getElementById('housing');
+  if (toggle) {
+    toggle.hidden = !view?.hasHousing;
+    toggle.setAttribute('aria-pressed', String(on));
+  }
+  view?.setHousing(housingMode !== 'toggle' || on);
 }
 function setGhost(on: boolean) {
   ghost = on;
@@ -1070,10 +1195,10 @@ function showFrame(frame: Frame) {
   placeChip();
   const { sample, result } = frame;
   const running = frame.playing || playing;
-  const live = session.policy.id === 'natura-1' && !session.replay;
+  const live = isRemotePolicy(session.policy) && !session.replay;
   // A model that is not ready starts when the run connects; listing it leaves it as it is.
   const state = models.find((m) => m.id === modelField().value)?.state;
-  el('natura-1-status').textContent = t(
+  el('remote-policy-status').textContent = t(
     connection === 'connecting' && state !== 'ready'
       ? 'starting'
       : connection === 'idle' && state === 'unloaded'
@@ -1097,8 +1222,8 @@ function showFrame(frame: Frame) {
   promptField().readOnly = locked;
   modelField().disabled = locked;
   el<HTMLButtonElement>('model-refresh').disabled = locked;
-  natura1Orchestrator?.render(locked);
-  const orchDone = live && Boolean(natura1Orchestrator?.isCompleted);
+  policyOrchestrator?.render(locked);
+  const orchDone = live && Boolean(policyOrchestrator?.isCompleted);
   const finished = frame.done || orchDone;
   const status =
     frame.comparison?.matches === false
@@ -1177,11 +1302,18 @@ function showFrame(frame: Frame) {
   el<HTMLButtonElement>('export').disabled =
     !finished ||
     frame.comparison?.matches === false ||
-    (live && !natura1Orchestrator?.hasTimeline && !remote?.trace?.sessionEnded);
+    (live && !policyOrchestrator?.hasTimeline && !remote?.trace?.sessionEnded);
   limitField().disabled = locked;
   stopField().disabled = locked || !session.goal;
-  for (const id of ['tasks', 'policy', 'seed'])
-    for (const button of el(id).querySelectorAll('button')) button.disabled = locked;
+  for (const id of ['tasks', 'policy', 'teacher-style', 'seed'])
+    for (const button of document.getElementById(id)?.querySelectorAll('button') ?? []) button.disabled = locked;
+  // A task without a teacher offers none.
+  const teacherChoice = el('policy').querySelector<HTMLButtonElement>('[data-value="teacher"]');
+  if (teacherChoice) {
+    const offered = teachable(session.task);
+    teacherChoice.disabled = locked || !offered;
+    teacherChoice.title = offered ? '' : t('noTeacher');
+  }
   el<HTMLInputElement>('script-debug').disabled = el<HTMLButtonElement>('script-mode').disabled = locked;
   el<HTMLButtonElement>('open-task').disabled = locked;
   el<HTMLButtonElement>('task-card').disabled = locked;
@@ -1367,7 +1499,7 @@ function localize() {
   settingsModal?.localize();
   sceneBuilder?.localize();
   promptRewriter?.localize();
-  natura1Orchestrator?.localize();
+  policyOrchestrator?.localize();
   const kbd = document.querySelector<HTMLElement>('.task-kbd');
   if (kbd) kbd.textContent = /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl K';
   syncControlOpenChip();
@@ -1382,13 +1514,14 @@ async function load(
   input: unknown,
   seed?: number,
   source?: string,
-  policy: Mode | 'teacher' = evaluationPolicy,
+  policy: Mode = evaluationPolicy,
   horizonTicks?: number,
   fileName?: string,
   // The joint targets a run without a policy plays.
   actions?: Command[],
   targetWorkspace?: WorkspaceMode,
-  teacherStyle?: TeacherStyle,
+  // The style of a teacher's run. Without one, a run the operator opens takes the style they chose.
+  style?: TeacherStyle,
   // Automation supplies its own settings independently of the operator's preference.
   settings: Pick<Session, 'endAfterSuccess'> = { endAfterSuccess: stopPreference() ? { settleTicks: 0 } : undefined },
 ) {
@@ -1399,16 +1532,17 @@ async function load(
   if (isObject(input) && !replay) {
     const modelled = spec.station.controller !== undefined,
       judged = isObject(input.success);
-    if (policy === 'natura-1' && !modelled) policy = 'actions';
+    if (policy === 'remote-policy' && !modelled) policy = 'actions';
     else if (policy === 'teacher' && !(judged && teaches(String(input.id))))
-      policy = judged && modelled ? 'natura-1' : 'actions';
+      policy = judged && modelled ? 'remote-policy' : 'actions';
   }
+  if (policy === 'teacher' && workbenchFeatures().teacher) style ??= teacherStyle;
   const loadWorkspace: WorkspaceMode | undefined = replay
     ? 'replay'
     : (targetWorkspace ?? (workspace === 'agent' && policy === 'teleop' ? 'agent' : undefined));
   const chosen = {
     policy: policy === 'actions' ? undefined : policy,
-    ...(teacherStyle && { teacherStyle }),
+    ...(style && { teacherStyle: style }),
     actions: policy === 'actions' ? actions : undefined,
     ...(policy === 'teleop' && { unlimited: true }),
     ...(!replay && policy !== 'teleop' && settings),
@@ -1431,7 +1565,7 @@ async function load(
     if (policy === 'teleop') teleopUserPaused = false;
   }
   orchestratorUntilTick = 0;
-  natura1Orchestrator?.reset();
+  policyOrchestrator?.reset();
   populate();
   if (!setupChange) showFrame(current);
   updateJoint(true);
@@ -1451,11 +1585,11 @@ const host: EpisodeHost = {
     await request({ type: 'append', commands, until });
   },
   async expose(options?: ExposeOptions) {
-    return { tick: activeFrame().sample.tick, ...view.natura1Exposure(options) };
+    return { tick: activeFrame().sample.tick, ...view.policyExposure(options) };
   },
 };
-function liveNatura1() {
-  return workspace === 'evaluation' && session.policy.id === 'natura-1';
+function liveRemotePolicy() {
+  return workspace === 'evaluation' && isRemotePolicy(session.policy);
 }
 function drawLatency() {
   const times = (remote?.trace?.blocks ?? [])
@@ -1464,8 +1598,8 @@ function drawLatency() {
   const latest = times.at(-1),
     chart = document.querySelector<SVGSVGElement>('#latency-chart')!,
     curve = chart.querySelector('polyline')!;
-  el('natura-1-latency').textContent = latest === undefined ? '—' : Math.round(latest) + ' ms';
-  el('natura-1-latency').title =
+  el('remote-policy-latency').textContent = latest === undefined ? '—' : Math.round(latest) + ' ms';
+  el('remote-policy-latency').title =
     latest === undefined
       ? ''
       : remote?.asyncActive && remote.lastSpliceWaitMs !== undefined
@@ -1488,7 +1622,7 @@ function drawLatency() {
 async function stopRemote() {
   generation++;
   playing = false;
-  natura1Orchestrator?.abort();
+  policyOrchestrator?.abort();
   const prior = remote;
   try {
     await prior?.cancel();
@@ -1508,7 +1642,7 @@ async function reset() {
     failure = error;
   }
   orchestratorUntilTick = 0;
-  natura1Orchestrator?.reset();
+  policyOrchestrator?.reset();
   teleopUserPaused = false;
   await request({ type: 'reset' });
   if (failure) report(failure);
@@ -1542,7 +1676,7 @@ function setTeleopSide(next: TeleopTargetSide) {
   teleopSide = next;
   if (current) updateTeleopUI(current);
 }
-async function ensureNatura1Route(epoch: number) {
+async function ensureModelRoute(epoch: number) {
   if (!trustedOrigin) throw new Error(t('relayNeeded'));
   const chosen = modelField().value;
   await refreshModels();
@@ -1551,9 +1685,9 @@ async function ensureNatura1Route(epoch: number) {
   if (!models.some((m) => m.id === chosen)) throw new Error(t('modelRevoked'));
   const route = modelRoute(trustedOrigin + '/models/' + chosen + '/policy');
   if (!geometry) {
-    const res = await fetch('./workcell/natura-1-training.json');
+    const res = await fetch('./workcell/training-geometry.json');
     if (!res.ok) throw new Error(t('missingGeometry'));
-    geometry = await trainingGeometry(new Uint8Array(await res.arrayBuffer()));
+    geometry = await trainingGeometry(new Uint8Array(await res.arrayBuffer()), installation.trainingGeometrySha256);
   }
   if (epoch !== generation) return undefined;
   const url = new URL(route.path, location.href);
@@ -1562,10 +1696,10 @@ async function ensureNatura1Route(epoch: number) {
 }
 async function getRun(epoch: number) {
   if (remote) return remote;
-  const ready = await ensureNatura1Route(epoch);
+  const ready = await ensureModelRoute(epoch);
   if (!ready) return;
   const { route, url } = ready;
-  remote = new Natura1Run(
+  remote = new RemotePolicyRun(
     { prompt: session.prompt, horizonTicks: session.horizonTicks },
     session.seed,
     route.model,
@@ -1590,7 +1724,7 @@ async function getRun(epoch: number) {
   return remote;
 }
 async function operateOrchestrated() {
-  if (operating || failed || !natura1Orchestrator) throw new Error(t('resetRequired'));
+  if (operating || failed || !policyOrchestrator) throw new Error(t('resetRequired'));
   const originalTask = selectedPrompt().trim();
   if (!originalTask) throw new Error(t('needPrompt'));
   const epoch = generation;
@@ -1611,16 +1745,16 @@ async function operateOrchestrated() {
     };
   });
   operating = (async () => {
-    const ready = await ensureNatura1Route(epoch);
+    const ready = await ensureModelRoute(epoch);
     if (!ready || epoch !== generation) return;
-    await natura1Orchestrator!.run({
+    await policyOrchestrator!.run({
       originalTask,
       taskName: session.task.id,
       seed: session.seed,
       spec,
       geometry: geometry!,
-      natura1Model: ready.route.model,
-      natura1Mode: 'sync',
+      policyModel: ready.route.model,
+      policyMode: 'sync',
       horizonTicks: session.horizonTicks,
       confirmedUntilTick: orchestratorUntilTick,
       sceneObjects,
@@ -1697,14 +1831,14 @@ async function operate(ticks: number, continuous: boolean) {
 }
 async function advance(ticks: number) {
   await applyPrompt();
-  if (liveNatura1()) await operate(ticks, false);
+  if (liveRemotePolicy()) await operate(ticks, false);
   else await host.advance(ticks);
   return current.sample;
 }
-async function recording(trace?: Natura1Trace, options?: { partial?: boolean; asActions?: boolean }): Promise<Recording> {
+async function recording(trace?: RemotePolicyTrace, options?: { partial?: boolean; asActions?: boolean }): Promise<Recording> {
   const reply = await request({
     type: 'record',
-    natura1: session.replay || options?.asActions ? undefined : (trace ?? remote?.trace),
+    trace: session.replay || options?.asActions ? undefined : (trace ?? remote?.trace),
     ...(options?.partial && { partial: true }),
     ...(options?.asActions && { asActions: true }),
   });
@@ -2117,7 +2251,7 @@ function bindUI() {
   settingsModal = new SettingsModal({
     store: vlmStore,
     t,
-    getNatura1Origin: () => trustedOrigin,
+    getGatewayOrigin: () => trustedOrigin,
   });
   settingsModal.localize();
   vlmStore.subscribe(() => applyAgentVlmEndpoint());
@@ -2313,7 +2447,7 @@ function bindUI() {
     t,
     openSettings: () => settingsModal?.open(),
   });
-  natura1Orchestrator = new Natura1OrchestratorUI({
+  policyOrchestrator = new RemotePolicyOrchestratorUI({
     t,
     getVlmModel: () => vlmStore.resolve('agent').model,
     onChange: () => {
@@ -2521,15 +2655,15 @@ function bindUI() {
     if (emptyReplay() || setupProblem()) return;
     if (playing) {
       playing = false;
-      natura1Orchestrator?.abort();
+      policyOrchestrator?.abort();
       showFrame(current);
       await operating;
       return;
     }
     await applyPrompt();
-    if (current.done || (liveNatura1() && natura1Orchestrator?.isCompleted)) await reset();
-    if (liveNatura1()) {
-      if (natura1Orchestrator?.enabled) await operateOrchestrated();
+    if (current.done || (liveRemotePolicy() && policyOrchestrator?.isCompleted)) await reset();
+    if (liveRemotePolicy()) {
+      if (policyOrchestrator?.enabled) await operateOrchestrated();
       else await operate(0, true);
       return;
     }
@@ -2619,6 +2753,20 @@ function bindUI() {
     setPolicy(el<HTMLInputElement>('script-debug').checked ? 'actions' : evaluationPolicy)
   );
   bind('script-mode', 'click', () => setPolicy(evaluationPolicy));
+  // The policy that runs the evaluation, and the style of the teacher's runs.
+  el('policy').addEventListener('click', (event) => {
+    const button = (event.target as Element).closest('button');
+    if (!button || choiceOf(button) === modeOf(session) || setupLocked()) return;
+    setPolicy(choiceOf(button)).catch(report);
+  });
+  document.getElementById('teacher-style')?.addEventListener('click', (event) => {
+    const value = (event.target as Element).closest('button')?.dataset.style;
+    const chosen = teacherStyles.find((style) => style === value);
+    if (!chosen || chosen === teacherStyle || setupLocked()) return;
+    teacherStyle = chosen;
+    localStorage.setItem('ymir-teacher-style', chosen);
+    if (modeOf(session) === 'teacher') setPolicy('teacher').catch(report);
+  });
   bind('task-prompt', 'input', () => {
     promptDrafts.set(presetId, promptField().value);
     fitPrompt();
@@ -2681,7 +2829,7 @@ function bindUI() {
     if (files.length) importFiles(files).catch(report);
   });
   const exportRecording = async () => {
-    const orchestrated = !session.replay && Boolean(natura1Orchestrator?.hasTimeline);
+    const orchestrated = !session.replay && Boolean(policyOrchestrator?.hasTimeline);
     const r = await recording(undefined, orchestrated ? { partial: !current.done, asActions: true } : undefined);
     const url = URL.createObjectURL(new Blob([JSON.stringify(r) + '\n'], { type: 'application/json' }));
     save(url, `${r.spec.task}-${r.spec.seed}.ymir.json`);
@@ -3150,11 +3298,21 @@ async function start() {
       void sendTeleop({ type: 'orient', side: teleopSide, approach, profile: teleopProfile, stopOnSlip: teleopSlipStop }).catch(report);
     },
   });
+  mountTeacherControls();
   localize();
   const sidebar = localStorage.getItem('ymir-sidebar');
   setSidebar(sidebar ? sidebar === 'open' : matchMedia('(min-width: 761px)').matches, false);
   setControlDock(controlDockOpen, false);
   el('app').inert = true;
+  // The installation of the workcell profile the build was made for states how the workbench is dressed: the look
+  // of the work surface and the housing of the Orbit view.
+  const stated = await fetch('./workcell/installation.json');
+  if (!stated.ok) throw new Error(`Unable to load workcell/installation.json (${stated.status})`);
+  installation = readInstallation(await stated.json());
+  applyInstallation(installation);
+  mountHousingToggle();
+  const { tableLook, housingMode } = workbenchFeatures(),
+    housingAsset = installation.housing?.asset;
   // The work surface's maps are part of what the policy's cameras see, so the workbench does not open without them.
   // They are decoded before the first view exists: tick 0 of every view, capture and exposure already shows them.
   // The housing is decoration: it arrives before the first view too, but without it the workbench opens undressed.
@@ -3165,21 +3323,23 @@ async function start() {
       station: new URL(location.href).searchParams.get('station') ?? undefined,
       gloveGrip: new URL(location.href).searchParams.get('gloveGrip') ?? undefined,
     }),
-    loadWood095(),
-    loadHousing().catch((error) => void (housingError = error)),
+    tableLook ? loadTableLook(tableLook) : undefined,
+    housingMode !== 'off' && housingAsset
+      ? loadHousing(housingAsset).catch((error) => void (housingError = error))
+      : undefined,
   ]);
-  wood = maps;
+  look = maps;
   shell = housing ?? undefined;
   if (ready.type !== 'ready') throw new Error('Missing workcell');
   spec = ready.spec;
   listPresets(robotOf(spec));
-  view = new WorkcellView(el<HTMLCanvasElement>('canvas'), ready.geometry, spec, wood, shell);
+  view = new WorkcellView(el<HTMLCanvasElement>('canvas'), ready.geometry, spec, look, shell);
   configureRenderer();
   view.inset = viewportInsets();
   view.setHeadInset(viewportInsets());
   select('joint').replaceChildren(...spec.joints.map((j) => option(j.name, j.name)));
   select('joint').value = 'left_joint2';
-  const config = await fetch('/natura-1/config')
+  const config = await fetch(workbenchFeatures().routePrefix + '/config')
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
   trustedOrigin = config?.origin ?? null;
@@ -3190,14 +3350,29 @@ async function start() {
   bindUI();
   view.onDraw = placeChip;
   setGhost(ghost);
+  setHousing(housingShown, false);
   setSound(!sounds.muted);
   el('loading').hidden = true;
   el('app').inert = false;
   window.ymir = {
-    load: (input, seed, policy, horizonTicks, actions, teacherStyle, endAfterSuccess) =>
-      load(input, seed, undefined, policy ?? 'actions', horizonTicks, undefined, actions?.commands, undefined, teacherStyle, {
-        endAfterSuccess,
-      }),
+    // Automation names the model policy by any id its brand accepts, and a teacher's style itself.
+    load: (input, seed, policy, horizonTicks, actions, style, endAfterSuccess) =>
+      load(
+        input,
+        seed,
+        undefined,
+        policy === undefined
+          ? 'actions'
+          : isRemotePolicyId(policy)
+            ? 'remote-policy'
+            : (policy as Mode),
+        horizonTicks,
+        undefined,
+        actions?.commands,
+        undefined,
+        style ?? (policy === 'teacher' ? 'baseline' : undefined),
+        { endAfterSuccess },
+      ),
     teleop: (action) => sendTeleop(action, false, true),
     compileIR: async (program) => {
       const reply = await request({ type: 'compileIR', program });

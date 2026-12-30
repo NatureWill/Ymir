@@ -9,7 +9,7 @@ import { localManifest, root } from '../src/host/local';
 import push from '../examples/push.json';
 import program from '../examples/precision.teleop.json';
 import { readTeleopProgram } from '../src/task/teleop';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { policies } from '../src/sim/contract';
 import { readRecording } from '../src/sim/recording';
 

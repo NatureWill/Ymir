@@ -572,6 +572,10 @@ main:not(:has(> .sidebar:not([hidden]))) .task-picker {
   background: #fef3c7;
   color: #b45309;
 }
+.tpk-badge.teacher {
+  background: #e0f2fe;
+  color: #0369a1;
+}
 .tpk-check {
   width: 14px;
   height: 14px;
@@ -811,7 +815,7 @@ main:not(:has(> .sidebar:not([hidden]))) .task-picker {
 }
 .setting label,
 .setting > span,
-#natura-1-settings > label {
+#remote-policy-settings > label {
   color: var(--muted);
 }
 .seconds-field,
@@ -855,10 +859,10 @@ main:not(:has(> .sidebar:not([hidden]))) .task-picker {
   color: var(--muted);
   font-size: 12px;
 }
-#natura-1-settings {
+#remote-policy-settings {
   padding: 6px 4px 0;
 }
-#natura-1-settings > label {
+#remote-policy-settings > label {
   display: block;
   margin-bottom: 4px;
 }
@@ -871,7 +875,7 @@ main:not(:has(> .sidebar:not([hidden]))) .task-picker {
   flex: 1;
   min-width: 0;
 }
-#natura-1-settings .setting {
+#remote-policy-settings .setting {
   padding: 0;
   min-height: 30px;
 }
@@ -899,7 +903,7 @@ main:not(:has(> .sidebar:not([hidden]))) .task-picker {
 #latency-chart circle {
   fill: currentColor;
 }
-#natura-1-latency {
+#remote-policy-latency {
   grid-column: 3;
   min-width: 5ch;
   text-align: right;

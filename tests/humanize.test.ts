@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { localManifest, localPhysics } from '../src/host/local';
 import { smoothWave, warpTime } from '../src/ir/humanize';
 import { conform, glide, home, irTeacher, sync, unpress } from '../src/ir/motion';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import type { Physics } from '../src/physics/mujoco';
 import { humanTeacherPolicy, InputError, policies, type Workcell } from '../src/sim/contract';
 import { compareRecording, readRecording, type Recording } from '../src/sim/recording';

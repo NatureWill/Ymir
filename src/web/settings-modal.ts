@@ -6,7 +6,7 @@ import type { VlmSettingsStore } from './vlm-settings';
 export interface SettingsModalHooks {
   store: VlmSettingsStore;
   t: (key: Key) => string;
-  getNatura1Origin: () => string | null;
+  getGatewayOrigin: () => string | null;
 }
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -210,7 +210,7 @@ export class SettingsModal {
     }
 
     byId<HTMLButtonElement>('vlm-reset').hidden = !(this.hooks.store.hasServerConfig && eff.hasBrowserOverride);
-    const origin = this.hooks.getNatura1Origin();
-    byId('settings-natura-1-origin').textContent = origin ?? t('settingsNotConfigured');
+    const origin = this.hooks.getGatewayOrigin();
+    byId('settings-policy-origin').textContent = origin ?? t('settingsNotConfigured');
   }
 }

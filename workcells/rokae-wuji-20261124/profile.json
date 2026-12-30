@@ -1,0 +1,18 @@
+{
+  "name": "rokae-wuji-20261124",
+  "id": "rokae-wuji@1",
+  "archive": "../../assets/hardware/dex-rokae-wuji-urdf-20261124.zip",
+  "archiveSha256": "300a88339ade052a0897353fbc9fa02a54f176f7f04b0f91ea707b9e2fee3d23",
+  "robot": "robot.json",
+  "drawnParts": "../../assets/hardware/rokae-wuji-drawn.npz",
+  "notices": "../../assets/hardware/notices",
+  "trainingGeometry": "../../assets/controllers/natura-1-training.json",
+  "trainingGeometrySha256": "b79a578beccccae0a23616c5a479b236d5856d700e904efc08f73900d4244d7e",
+  "scene": "workstation",
+  "library": "objects",
+  "defaultStation": "nominal",
+  "defaultGloveGrip": "high",
+  "tableLook": "wood095",
+  "housing": { "mode": "always", "asset": "n001" },
+  "stations": "stations.json"
+}

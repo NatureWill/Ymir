@@ -2,12 +2,13 @@ import { closeSync, constants, mkdtempSync, openSync, readSync, rmSync, writeFil
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  defaultBackend,
   hostBackends,
+  physicsBackend,
   sceneRefs,
   startPose,
   type Backend,
   type Dynamics,
-  type HostBackend,
   type SceneObjectRef,
   type Start,
 } from '../physics/backend';
@@ -225,16 +226,13 @@ function readFully(fd: number, size: number) {
   }
   return bytes;
 }
-// The engine a run names, started on the workcell's package. The default engine is the host's own world.
+// The engine a run names, started on the workcell's package by the command its registration gives. The default
+// engine is the host's own world.
 export async function openDynamics(name: string | undefined, spec: Workcell): Promise<Dynamics | undefined> {
-  if (name === undefined || name === 'mujoco-wasm') return undefined;
-  if (!(hostBackends as readonly string[]).includes(name))
-    throw new InputError('/physics', `Choose mujoco-wasm or one of ${hostBackends.join(', ')}`);
-  const script = resolve(root, 'scripts/physics_sidecar.py');
-  const engines: Record<HostBackend, string[]> = {
-    'mujoco-native': ['uv', 'run', '--locked', '--project', root, 'python', script],
-  };
-  const sidecar = await Sidecar.start(engines[name as HostBackend], spec);
+  if (name === undefined || name === defaultBackend) return undefined;
+  const backend = physicsBackend(name);
+  if (!backend) throw new InputError('/physics', `Choose ${defaultBackend} or one of ${hostBackends().join(', ')}`);
+  const sidecar = await Sidecar.start(backend.command(root), spec);
   if (sidecar.backend.id !== name) {
     sidecar.close();
     throw new Error(`Expected the ${name} engine, started ${sidecar.backend.id}`);

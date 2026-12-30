@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { groundOf, localManifest, localPhysics, root } from '../src/host/local';
 import { openDynamics } from '../src/host/sidecar';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { sceneRefs, type Dynamics } from '../src/physics/backend';
 import { instanceDocument, type Physics } from '../src/physics/mujoco';
 import {

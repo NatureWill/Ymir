@@ -1,23 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { runPiNatura1Orchestrator } from '../src/agent/natura-1-orchestrator';
+import { runPiRemotePolicyOrchestrator } from '../src/agent/remote-policy-orchestrator';
 import { localManifest, localPhysics } from '../src/host/local';
-import { jpegOf } from '../src/host/natura-1';
+import { jpegOf } from '../src/host/remote-policy';
 import { serve } from '../src/host/serve';
 import {
   createOffsetEpisodeHost,
-  executeNatura1Subtask,
+  executeRemotePolicySubtask,
   isStallEligible,
   normalizeVerifierVerdict,
   SimObservationSchedule,
   SimTemporalWindow,
   type OrchestratorSnapshot,
   type VerifierVerdict,
-} from '../src/policy/natura-1/orchestrator';
-import { trainingGeometry } from '../src/policy/natura-1/profile';
-import { readTrace } from '../src/policy/natura-1/recording';
-import type { Exchange } from '../src/policy/natura-1/transport';
-import { floats } from '../src/policy/natura-1/wire';
-import { policies } from '../src/sim/contract';
+} from '../src/policy/remote-policy/orchestrator';
+import { trainingGeometry } from '../src/policy/remote-policy/profile';
+import { readTrace } from '../src/policy/remote-policy/recording';
+import type { Exchange } from '../src/policy/remote-policy/transport';
+import { floats } from '../src/policy/remote-policy/wire';
+import { stationPolicy } from '../src/sim/contract';
 import { compareRecording, readRecording } from '../src/sim/recording';
 import { openEpisode, replayEpisode } from '../src/task/open';
 import { resolveTask, seedsOf } from '../src/task/task';
@@ -103,13 +103,13 @@ describe('Continuous multi-subtask Episode splicing and Pi orchestrator executio
     const task = resolveTask(rawTask, spec);
     const seed = seedsOf(task)[0];
     const geometry = await trainingGeometry(
-      await Bun.file(resolve('artifacts/workcell/natura-1-training.json')).bytes()
+      await Bun.file(resolve('artifacts/workcell/training-geometry.json')).bytes()
     );
     const world = await localPhysics(spec);
     try {
       const ep = openEpisode(world, task, seed, {
         horizonTicks: 3600,
-        policy: policies.natura1,
+        policy: stationPolicy(spec),
         capture: true,
       });
 
@@ -173,16 +173,16 @@ describe('Continuous multi-subtask Episode splicing and Pi orchestrator executio
 
       // Subtask 1 stops when background Verifier reports `succeeded`
       let verifyCalls1 = 0;
-      const out1 = await executeNatura1Subtask({
+      const out1 = await executeRemotePolicySubtask({
         host: outerHost,
         spec,
         geometry,
         seed,
-        natura1Model: 'mock-tcanvas',
+        policyModel: 'mock-tcanvas',
         horizonTicks: 3600,
         confirmedUntilTick: 0,
         connect: async () => makeMockExchange(),
-        natura1Mode: 'sync',
+        policyMode: 'sync',
         instruction: 'Push the block halfway.',
         maxSimS: 10,
         verifyIntervalSimS: 0.8,
@@ -214,16 +214,16 @@ describe('Continuous multi-subtask Episode splicing and Pi orchestrator executio
       expect(ep.tick).toBeGreaterThanOrEqual(480);
 
       // Subtask 2 continues seamlessly from `out1.confirmedUntilTick` in Dual-Phase Async mode!
-      const out2 = await executeNatura1Subtask({
+      const out2 = await executeRemotePolicySubtask({
         host: outerHost,
         spec,
         geometry,
         seed,
-        natura1Model: 'mock-tcanvas',
+        policyModel: 'mock-tcanvas',
         horizonTicks: 3600,
         confirmedUntilTick: out1.confirmedUntilTick,
         connect: async () => makeMockExchange(),
-        natura1Mode: 'async',
+        policyMode: 'async',
         instruction: 'Push the block onto the goal marker.',
         maxSimS: 10,
         verifyIntervalSimS: 0.8,
@@ -262,7 +262,7 @@ describe('Continuous multi-subtask Episode splicing and Pi orchestrator executio
     }
   });
 
-  test('runPiNatura1Orchestrator drives multi-turn Pi AgentSession with tool calls, KV cache metrics, and priority tier', async () => {
+  test('runPiRemotePolicyOrchestrator drives multi-turn Pi AgentSession with tool calls, KV cache metrics, and priority tier', async () => {
     const receivedPayloads: Record<string, unknown>[] = [];
     let plannerTurn = 0;
 
@@ -290,14 +290,14 @@ describe('Continuous multi-subtask Episode splicing and Pi orchestrator executio
           } else {
             plannerTurn++;
             if (plannerTurn === 1) {
-              toolName = 'run_natura1_subtask';
+              toolName = 'run_policy_subtask';
               toolArgs = {
                 reason: 'First place the pear in the bowl.',
                 instruction: 'Pick up the yellow pear and place it in the red bowl, then release it.',
                 expected_outcome: 'Yellow pear rests inside red bowl.',
               };
             } else if (plannerTurn === 2) {
-              toolName = 'run_natura1_subtask';
+              toolName = 'run_policy_subtask';
               toolArgs = {
                 reason: 'Pear is in bowl; now press the soap pump.',
                 instruction: 'Press down on the black pump head of the soap bottle.',
@@ -359,7 +359,7 @@ describe('Continuous multi-subtask Episode splicing and Pi orchestrator executio
       const executedInstructions: string[] = [];
       const snapshots: OrchestratorSnapshot[] = [];
 
-      const report = await runPiNatura1Orchestrator({
+      const report = await runPiRemotePolicyOrchestrator({
         baseUrl: `http://127.0.0.1:${mockVlm.port}/v1`,
         modelId: 'codex/gpt-5.4',
         apiKey: 'sk-test-key',
@@ -464,7 +464,7 @@ describe('Continuous multi-subtask Episode splicing and Pi orchestrator executio
           const toolName = isVerifier
             ? 'submit_verdict'
             : ++turn === 1
-              ? 'run_natura1_subtask'
+              ? 'run_policy_subtask'
               : 'complete_task';
           const toolArgs = isVerifier
             ? { status: 'succeeded', evidence: 'Button pressed', confidence: 0.9, reason: 'Done' }

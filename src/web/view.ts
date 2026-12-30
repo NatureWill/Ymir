@@ -14,74 +14,10 @@ import { TeleopOverlay, type GizmoHit, type OverlayDensity } from './teleop-over
 import { SceneBuilderOverlay, type SceneRingState } from './scene-overlay';
 import type { TeleopSide, TeleopState, TeleopTargetSide } from '../task/teleop';
 import { isViewportRenderer, type ViewportRenderer } from './viewport';
-import { studioSurfaces, type Wood095 } from '../render/studio';
+import { tcanvasOf, verticalFovDeg, wristCamerasOf } from '../render/cameras';
+import { studioSurfaces, type TableLook } from '../render/studio';
 import { columnTopM, robotHousing, type Shell } from './robot-housing';
-import type { ExposeOptions } from '../policy/natura-1/run';
-
-// Calibrated head FOV and eye-in-hand wrist cameras for Real-Robot URDF `nominal@0.40m` T-Canvas 448×384,
-// expressed as row-major 4x4 OpenGL/Three.js transforms in AR5-5 link7 frame (+X right, +Y up, -Z forward).
-const NOMINAL_V16_HEAD_FOV_Y_DEG = (2 * Math.atan(486 / (2 * 466.6)) * 180) / Math.PI;
-const NOMINAL_V16_WRIST_CAMERAS: readonly {
-  local: T.Matrix4;
-  fovYDeg: number;
-  tanHalfX: number;
-  tanHalfY: number;
-}[] = [
-  {
-    local: new T.Matrix4().set(
-      -0.7311204539167484,
-      -0.6688108629300953,
-      -0.1347401628738397,
-      -0.04074056906676415,
-      -0.6817436836070958,
-      0.7085948560934672,
-      0.18198593291709822,
-      0.040987105898664965,
-      -0.02623798251382416,
-      0.22491189284824326,
-      -0.9740257741605324,
-      0.11210981053453802,
-      0,
-      0,
-      0,
-      1,
-    ),
-    fovYDeg: (2 * Math.atan(486 / (2 * 308.8247)) * 180) / Math.PI,
-    tanHalfX: 864 / (2 * 309.0339),
-    tanHalfY: 486 / (2 * 308.8247),
-  },
-  {
-    local: new T.Matrix4().set(
-      0.7247596360179491,
-      -0.669874633522951,
-      -0.1612186259760998,
-      -0.04406223182919909,
-      -0.6878394173004625,
-      -0.71703699491277,
-      -0.11284894299116933,
-      -0.04227175183449799,
-      -0.04000507476420649,
-      0.19268088459667185,
-      -0.9804456490311709,
-      0.11370040254209843,
-      0,
-      0,
-      0,
-      1,
-    ),
-    fovYDeg: (2 * Math.atan(486 / (2 * 313.5252)) * 180) / Math.PI,
-    tanHalfX: 864 / (2 * 313.4803),
-    tanHalfY: 486 / (2 * 313.5252),
-  },
-];
-const NATURA1_WRIST_ASPECT = 864 / 486;
-const NATURA1_HEAD_FITTED_HEIGHT = 252; // fit_pad(864x486 -> 448x256): 486 * 448 // 864 = 252, y_pad = 2
-const NATURA1_HEAD_PAD_Y = 2;
-const TCANVAS_WIDTH = 448;
-const TCANVAS_HEIGHT = 384;
-const TCANVAS_WRIST_WIDTH = 224;
-const TCANVAS_WRIST_FITTED_HEIGHT = 126; // fit_pad(864x486 -> 224x128): 486 * 224 // 864 = 126, y_pad = 1
-const TCANVAS_WRIST_PAD_Y = 1;
+import type { ExposeOptions } from '../policy/remote-policy/run';
 
 export type ViewMode = 'orbit' | 'head';
 export type CameraPreset = 'iso' | 'top' | 'front' | 'side';
@@ -161,8 +97,10 @@ export class WorkcellView {
   private headInset: ViewportInsets = { left: 0, right: 0 };
   // Called after every operator frame, so overlays outside the canvas can follow the camera.
   onDraw?: () => void;
-  // The decorative housing, which the orbit view always shows. It is no part of the robot.
+  // The decorative housing of the orbit view, which shows it unless the operator hides it. It is no part of the
+  // robot.
   private housing?: T.Group;
+  private housingShown = true;
   // The torso's column, on which the housing stands.
   private column?: T.Mesh;
   private mode: ViewMode = 'orbit';
@@ -171,6 +109,9 @@ export class WorkcellView {
   private still = false;
   private dragging = false;
   private shown = { poses: new Float64Array(0), head: new Float64Array(0), command: new Float64Array(0) };
+  // The calibrated wrist cameras of the workcell, left then right: each camera's frame in the body it rides, its
+  // vertical field of view and the tangents of half its fields of view.
+  private readonly wristCameras: { local: T.Matrix4; fovYDeg: number; tanHalfX: number; tanHalfY: number }[];
   private wristLinkMatrices: [T.Matrix4, T.Matrix4] = [new T.Matrix4(), new T.Matrix4()];
   private wristLinksReady = false;
   private wristHiddenMeshes: T.Mesh[] = [];
@@ -182,12 +123,20 @@ export class WorkcellView {
     private canvas: HTMLCanvasElement,
     geometry: Geometry,
     public spec: Workcell,
-    // The work surface's decoded maps. The view builds its textures from them here, once, so no frame waits for one.
-    wood: Wood095,
-    // The decorative housing's files, unless they could not be loaded.
+    // The decoded maps of the work surface's look, where the workcell profile names one. The view builds its textures
+    // from them here, once, so no frame waits for one.
+    look?: TableLook,
+    // The decorative housing's files, unless the profile has none or they could not be loaded.
     shell?: Shell,
   ) {
-    this.studio = studioSurfaces(wood);
+    this.studio = studioSurfaces(look);
+    const { imageSize, left, right, hiddenParts } = wristCamerasOf(spec);
+    this.wristCameras = [left, right].map(({ bodyFromCamera, focalLengthPx }) => ({
+      local: new T.Matrix4().fromArray(bodyFromCamera).transpose(),
+      fovYDeg: verticalFovDeg(imageSize[1], focalLengthPx[1]),
+      tanHalfX: imageSize[0] / (2 * focalLengthPx[0]),
+      tanHalfY: imageSize[1] / (2 * focalLengthPx[1]),
+    }));
     this.tableTopM = environmentOf(spec).tableTopM;
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -233,12 +182,7 @@ export class WorkcellView {
       // The housing is fitted to the CAD column. A package whose mast is a placeholder box has nowhere to put it.
       if (s.name === 'torso_link_visual_0' && s.kind !== 6) this.column = mesh;
       if (s.name.startsWith('head_camera_')) this.sensorMount.add(mesh);
-      if (
-        s.name.includes('_link7_visual_') ||
-        s.name.includes('_flan_link') ||
-        s.name.includes('_step_part_')
-      )
-        this.wristHiddenMeshes.push(mesh);
+      if (hiddenParts.some((part) => s.name.includes(part))) this.wristHiddenMeshes.push(mesh);
       if (s.joint !== undefined) {
         mesh.userData.joint = s.joint;
         const g = mesh.geometry;
@@ -406,6 +350,14 @@ export class WorkcellView {
     this.controls.update();
     this.schedule();
   }
+  // Shows or hides the decorative housing in the orbit view, where the workbench lets the operator choose.
+  setHousing(shown: boolean) {
+    this.housingShown = shown;
+    this.schedule();
+  }
+  get hasHousing() {
+    return !!this.housing;
+  }
   // Stands the housing on the column's axis at its measured top, once the column has its pose.
   private seatHousing() {
     if (!this.housing || !this.column || !this.placed) return;
@@ -428,7 +380,7 @@ export class WorkcellView {
       this.scene.remove(mesh);
       mesh.geometry.dispose();
       // The work surface's material and textures are the view's, which keeps them for the next scene.
-      if (mesh.material === this.studio.table_top) continue;
+      if (this.studio.table_top && mesh.material === this.studio.table_top) continue;
       (mesh.material as T.MeshStandardMaterial).map?.dispose();
       (mesh.material as T.Material).dispose();
     }
@@ -448,12 +400,14 @@ export class WorkcellView {
       if (s.object === undefined && s.name === 'table_top') {
         this.tableMesh = mesh;
         this.tableHalfSize = [s.size[0], s.size[1], s.size[2]];
-        // The work surface wears the view's wood in every camera, so the operator and the policy see one grain.
-        (mesh.material as T.Material).dispose();
-        mesh.material = this.studio.table_top;
+        // The work surface wears the view's look in every camera, so the operator and the policy see one grain.
+        if (this.studio.table_top) {
+          (mesh.material as T.Material).dispose();
+          mesh.material = this.studio.table_top;
+        }
       }
-      if (s.object === undefined && (s.name === 'table_top' || s.name === 'floor'))
-        this.finishes.push({ mesh, sensor: mesh.material, operator: this.studio[s.name] });
+      const finished = s.object === undefined && (s.name === 'table_top' || s.name === 'floor') ? this.studio[s.name] : undefined;
+      if (finished) this.finishes.push({ mesh, sensor: mesh.material, operator: finished });
       if (s.object !== undefined) {
         mesh.userData.objectName = scene.objects[s.object];
         this.objectShapes[s.object].push(mesh);
@@ -941,7 +895,7 @@ export class WorkcellView {
   // The housing shows in the orbit view alone, so interior cameras never clip the exterior shell. It stands in place
   // of the camera's own mount there.
   private prepare(operator: boolean) {
-    const dressed = operator && !!this.housing;
+    const dressed = operator && !!this.housing && this.housingShown;
     if (this.housing) this.housing.visible = dressed;
     for (const mesh of this.sensorMount) mesh.visible = !dressed;
     const { scene, sun, fill, sky } = this;
@@ -1086,7 +1040,7 @@ export class WorkcellView {
     let cx = e[12],
       cy = e[13],
       cz = e[14];
-    const cfg = NOMINAL_V16_WRIST_CAMERAS[side];
+    const cfg = this.wristCameras[side];
     if (this.tableMesh && this.tableHalfSize) {
       this.tableMesh.updateMatrixWorld();
       const te = this.tableMesh.matrixWorld.elements;
@@ -1153,26 +1107,31 @@ export class WorkcellView {
     e[13] = cy;
     e[14] = cz;
   }
-  natura1Exposure(options?: ExposeOptions): { jpeg: string; camera: number[] } {
+  policyExposure(options?: ExposeOptions): { jpeg: string; camera: number[] } {
     if (!options?.tcanvas) return this.headExposure(options?.scale ?? 1);
     if (!this.wristLinksReady)
       throw new Error('Calibrated wrist link7 transforms unavailable in current frame');
+    // The composite observation as the workcell lays it out: the head view fitted into the band at the top, at the
+    // head camera's calibrated focal length, and the wrist views side by side below it.
+    const { width, height, head, wrist } = tcanvasOf(this.spec),
+      { imageSize } = wristCamerasOf(this.spec),
+      wristAspect = imageSize[0] / imageSize[1];
     if (!this.tcanvasCanvas) {
       this.tcanvasCanvas = document.createElement('canvas');
-      this.tcanvasCanvas.width = TCANVAS_WIDTH;
-      this.tcanvasCanvas.height = TCANVAS_HEIGHT;
+      this.tcanvasCanvas.width = width;
+      this.tcanvasCanvas.height = height;
     }
     const ctx = this.tcanvasCanvas.getContext('2d', { willReadFrequently: true })!;
     ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, TCANVAS_WIDTH, TCANVAS_HEIGHT);
+    ctx.fillRect(0, 0, width, height);
     const prevAspect = this.head.aspect;
     const prevFov = this.head.fov;
-    this.head.aspect = NATURA1_WRIST_ASPECT;
-    this.head.fov = NOMINAL_V16_HEAD_FOV_Y_DEG;
+    this.head.aspect = head.imageSize[0] / head.imageSize[1];
+    this.head.fov = verticalFovDeg(head.imageSize[1], head.focalLengthPx);
     this.head.updateProjectionMatrix();
     try {
-      this.render(this.head, TCANVAS_WIDTH, NATURA1_HEAD_FITTED_HEIGHT, 1, true, true);
-      ctx.drawImage(this.canvas, 0, NATURA1_HEAD_PAD_Y, TCANVAS_WIDTH, NATURA1_HEAD_FITTED_HEIGHT);
+      this.render(this.head, width, head.fittedHeight, 1, true, true);
+      ctx.drawImage(this.canvas, 0, head.padY, width, head.fittedHeight);
     } finally {
       this.head.aspect = prevAspect;
       this.head.fov = prevFov;
@@ -1183,23 +1142,17 @@ export class WorkcellView {
     for (const m of this.wristHiddenMeshes) m.visible = false;
     try {
       for (let side = 0; side < 2; side++) {
-        const cfg = NOMINAL_V16_WRIST_CAMERAS[side];
+        const cfg = this.wristCameras[side];
         const nearM = 0.015;
-        const cam = new T.PerspectiveCamera(cfg.fovYDeg, NATURA1_WRIST_ASPECT, nearM, 5.0);
+        const cam = new T.PerspectiveCamera(cfg.fovYDeg, wristAspect, nearM, 5.0);
         cam.matrixAutoUpdate = false;
         cam.matrix.copy(this.wristLinkMatrices[side]).multiply(cfg.local);
         this.applyNominalWristGuards(cam.matrix, side, nearM);
         cam.matrixWorldNeedsUpdate = true;
         cam.updateMatrixWorld(true);
-        // Shadow map was just updated by the head render at this exact tick; skip redundant GTAO/shadow passes on 126px wrist thumbnails.
-        this.render(cam, TCANVAS_WRIST_WIDTH, TCANVAS_WRIST_FITTED_HEIGHT, 1, false, true, false);
-        ctx.drawImage(
-          this.canvas,
-          side * TCANVAS_WRIST_WIDTH,
-          256 + TCANVAS_WRIST_PAD_Y,
-          TCANVAS_WRIST_WIDTH,
-          TCANVAS_WRIST_FITTED_HEIGHT,
-        );
+        // Shadow map was just updated by the head render at this exact tick; skip redundant GTAO/shadow passes on the small wrist views.
+        this.render(cam, wrist.width, wrist.fittedHeight, 1, false, true, false);
+        ctx.drawImage(this.canvas, side * wrist.width, head.height + wrist.padY, wrist.width, wrist.fittedHeight);
       }
     } finally {
       this.wristHiddenMeshes.forEach((m, i) => (m.visible = prevVis[i]));

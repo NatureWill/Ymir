@@ -2,11 +2,13 @@ import { isViewportRenderer, viewportRenderers } from '../web/viewport';
 import { parseArgs } from 'node:util';
 import { dirname, resolve } from 'node:path';
 import { examples } from '../../examples';
-import { readTrace } from '../policy/natura-1/recording';
-import { Natura1Failure, type Natura1InferenceMode } from '../policy/natura-1/run';
+import { readTrace } from '../policy/remote-policy/recording';
+import { isRemotePolicyId, remotePolicyBrand, remotePolicyProfile } from '../policy/remote-policy/registry';
+import { RemotePolicyFailure, type RemotePolicyInferenceMode } from '../policy/remote-policy/run';
 import {
   assetOf,
   catalogEntry,
+  defaultStation,
   fingerprint,
   humanTeacherPolicy,
   InputError,
@@ -17,7 +19,7 @@ import {
   type Vec3,
 } from '../sim/contract';
 import { goalSchemas } from '../sim/goal';
-import { defaultBackend, hostBackends, type Dynamics } from '../physics/backend';
+import { defaultBackend, physicsBackends, type Dynamics } from '../physics/backend';
 import { checkGripEngine, chooseGloveGrip } from '../physics/glove-grip';
 import { compareRecording, readRecording } from '../sim/recording';
 import { rules } from '../sim/rules';
@@ -38,6 +40,7 @@ import {
   withTaskPrompt,
   type Actions,
 } from '../task/task';
+import { cliCommand, cliCommands, loadHostExtensions, replayHandler, type CliContext } from './cli-registry';
 import {
   installation,
   localManifest,
@@ -47,10 +50,19 @@ import {
   saveNew,
   sceneLoader,
   workcellDir,
+  workcellProfile,
 } from './local';
+import { getOfflineRenderer, offlineRenderers, policyRenderers } from './render-registry';
 import { openDynamics } from './sidecar';
 
-const { stations } = installation;
+// The options a command line names the remote policy's mode and gateway origin by: one per id the brand accepts.
+const brandOptions = (suffix: 'mode' | 'origin') => remotePolicyBrand().aliases.map((alias) => `${alias}-${suffix}`);
+// The value of the brand option a command line states, under whichever of its names.
+const brandValue = (values: Record<string, unknown>, suffix: 'mode' | 'origin') => {
+  const stated = brandOptions(suffix).filter((name) => values[name] !== undefined);
+  if (stated.length > 1) throw new InputError('/arguments', `Choose one of --${stated.join(', --')}`);
+  return stated.length ? (values[stated[0]] as string) : undefined;
+};
 // A range FROM-TO, or seeds separated by commas.
 const seedList = (text?: string) =>
   text?.split(',').flatMap((part) => {
@@ -67,7 +79,14 @@ function settleTicksOf(value: string | undefined, physicsHz: number) {
     throw new InputError('/end-after-success', 'Expected nonnegative seconds or off');
   return ticks;
 }
-const help = {
+// What `sim help` prints: the commands, with those a program registered and those its renderers add, and what a run
+// may name, as the brand and the registries in effect state it.
+function help() {
+  const { id, label, traceKey } = remotePolicyBrand(),
+    { stations } = installation(),
+    renderers = policyRenderers(),
+    offline = offlineRenderers();
+  return {
   commands: {
     schema: 'JSON Schema for a task, with the scenes, the success rules and the actions a run takes',
     scene:
@@ -82,16 +101,19 @@ const help = {
     validate: 'validate [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT]',
     target:
       'target ACTIONS.json [--station NAME] [--time-limit SECONDS] --at TICK --joint NAME --rad VALUE (prints the joint actions with that target)',
-    run: 'run [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT] [--policy teacher|natura-1] [--teacher-style baseline|human] [--actions ACTIONS.json] [--teleop TELEOP.json] [--physics ENGINE] [--glove-grip high|strong|SLIDE,TORSION,ROLL|off] [--end-after-success SECONDS|off] [--model NAME | --model-url WSS --key-file FILE] [--natura-1-mode sync|async] [--orchestrate [--vlm-model NAME] [--vlm-base-url URL] [--vlm-key-file FILE | --vlm-key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--instruction-style concise|primary_action|dense_description] [--verify-interval SECONDS] [--max-subtask-time SECONDS] [--max-subtasks N]] [--seed N] [--time-limit SECONDS] [--ticks N] [--record NEW.json]: a task file, or a scene with the rest given here, and what a file states is replaced by what is given here. Without a policy the robot plays the actions or atomic teleop program, or holds still. Without a success rule the run reports no verdict. --end-after-success stops a full run the given number of simulation seconds after first success, waiting for a teacher to finish moving. The default is 0 for Natura-1 and off otherwise. --glove-grip sets the friction of the hands against objects, on mujoco-wasm alone, and the recording keeps it. The default is high on mujoco-wasm and off where --physics names another engine. off keeps the package friction. --natura-1-mode async enables Dual-Phase Async (2.5 Hz, P=2) on T-Canvas 448×384 block_state models and falls back to sync otherwise. --orchestrate drives Natura-1 through the Pi high-level VLM planner and multi-frame temporal verifier. --teacher-style human moves a teacher at a person\'s pace, along arches and with a free arm that sways, differently for each seed, and the policy of the result and the recording names the style. Without the option YMIR_TEACHER_STYLE gives the style. The style is baseline unless given',
+    run: `run [TASK.json] [--station NAME] [--scene NAME|FILE.json] [--success JSON|@FILE] [--prompt TEXT] [--policy teacher|${id}] [--teacher-style baseline|human] [--actions ACTIONS.json] [--teleop TELEOP.json] [--physics ENGINE] [--glove-grip high|strong|SLIDE,TORSION,ROLL|off] [--end-after-success SECONDS|off] [--model NAME | --model-url WSS --key-file FILE] [--${id}-mode sync|async]${renderers.length ? ` [--renderer ${renderers.join('|')} [--look NAME]]` : ''} [--orchestrate [--vlm-model NAME] [--vlm-base-url URL] [--vlm-key-file FILE | --vlm-key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--instruction-style concise|primary_action|dense_description] [--verify-interval SECONDS] [--max-subtask-time SECONDS] [--max-subtasks N]] [--seed N] [--time-limit SECONDS] [--ticks N] [--record NEW.json]: a task file, or a scene with the rest given here, and what a file states is replaced by what is given here. Without a policy the robot plays the actions or atomic teleop program, or holds still. Without a success rule the run reports no verdict. --end-after-success stops a full run the given number of simulation seconds after first success, waiting for a teacher to finish moving. The default is 0 for ${label} and off otherwise. --glove-grip sets the friction of the hands against objects, on mujoco-wasm alone, and the recording keeps it. The default is high on mujoco-wasm and off where --physics names another engine. off keeps the package friction. --${id}-mode async enables Dual-Phase Async (2.5 Hz, P=2) on T-Canvas 448×384 block_state models and falls back to sync otherwise. --orchestrate drives ${label} through the Pi high-level VLM planner and multi-frame temporal verifier.${renderers.length ? ` --renderer draws what ${label} sees with a registered policy renderer in place of the workbench, on the host's own world and the engine --physics names, and --look names the look it draws.` : ''} --teacher-style human moves a teacher at a person's pace, along arches and with a free arm that sways, differently for each seed, and the policy of the result and the recording names the style. Without the option YMIR_TEACHER_STYLE gives the style. The style is baseline unless given`,
     batch:
-      'batch TASK.json [TASK.json ...] --out NEW_DIRECTORY [--jobs N|auto] [--physics ENGINE,ENGINE] [--repeat N] [--seeds FROM-TO] [--motion-summary] [--end-after-success SECONDS|off] and the options of run but --seed, --ticks and --record: runs every seed of each task as run does, one process per episode and N at a time, records each and writes summary.json with the counts, the success rate and its 95 % interval. N is 1 unless given, and auto is one per processor, up to the number of episodes. --physics with several engines runs every episode on each and compares the others with the first: the verdicts that agree and the largest difference in each number of the result. --seeds runs those seeds in place of the ones each task lists, for a task that lists bare seeds, to see a policy over more starts. --repeat runs an episode N times where a run does not repeat itself, on an engine that says so or with Natura-1. --motion-summary measures each recording that reached a verdict as motion does and adds the peaks, the drops and the farthest an untouched object moved to its result, and the largest of each to its task and engine',
+      `batch TASK.json [TASK.json ...] --out NEW_DIRECTORY [--jobs N|auto] [--devices NAME,NAME] [--physics ENGINE,ENGINE] [--repeat N] [--seeds FROM-TO] [--motion-summary] [--end-after-success SECONDS|off] and the options of run but --seed, --ticks and --record: runs every seed of each task as run does, one process per episode and N at a time, records each and writes summary.json with the counts, the success rate and its 95 % interval. N is 1 unless given, and auto is one per processor, up to the number of episodes. --devices shares the named devices among the episodes of an engine that integrates on a GPU: they run one per device at a time, each told its device in YMIR_PHYSICS_DEVICE, beside the N episodes of the other engines. --physics with several engines runs every episode on each and compares the others with the first: the verdicts that agree and the largest difference in each number of the result. --seeds runs those seeds in place of the ones each task lists, for a task that lists bare seeds, to see a policy over more starts. --repeat runs an episode N times where a run does not repeat itself, on an engine that says so or with ${label}. --motion-summary measures each recording that reached a verdict as motion does and adds the peaks, the drops and the farthest an untouched object moved to its result, and the largest of each to its task and engine`,
     configure:
-      'configure --natura-1-origin WSS_ORIGIN --key-file FILE checks the key against the gateway, then saves the origin and key path for models, run --model and serve. configure vlm --base-url URL --model MODEL [--key-file FILE | --key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--no-check] saves an OpenAI-compatible VLM endpoint to ~/.config/ymir/vlm.json; configure vlm show | test | role --role agent|scene|rewrite [--model MODEL] | clear inspects, tests, overrides a feature model, or clears it',
+      `configure --${id}-origin WSS_ORIGIN --key-file FILE checks the key against the gateway, then saves the origin and key path for models, run --model and serve. configure vlm --base-url URL --model MODEL [--key-file FILE | --key-env VAR] [--reasoning LEVEL] [--service-tier TIER] [--no-check] saves an OpenAI-compatible VLM endpoint to ~/.config/ymir/vlm.json; configure vlm show | test | role --role agent|scene|rewrite [--model MODEL] | clear inspects, tests, overrides a feature model, or clears it`,
     models: 'models lists the configured gateway models this key may call, loaded or not, without starting any',
-    renderer: 'renderer inspect probes browser graphics and lists viewport renderers',
+    renderer: 'renderer inspect probes browser graphics and lists viewport renderers, with the offline and policy renderers a program registered',
+    ...(offline.length && {
+      render: `render RECORDING.json --renderer ${offline.join('|')} [--out NEW] [--width W --height H] [--view NAME] [--look NAME] draws a recording with a registered offline renderer and prints what the renderer reports`,
+    }),
     'bench-view': 'bench-view --renderer NAME --task TASK.json --out NEW_DIRECTORY [--rounds N] [--width W --height H] [--seed N] measures workbench presentation in Chrome',
     serve:
-      'serve [--station NAME] [--viewport-renderer webgl|webgpu] [--glove-grip GRIP] [--port N] [--natura-1-origin WSS_ORIGIN --key-file FILE] [--vlm-base-url URL [--vlm-model MODEL] [--vlm-key-file FILE | --vlm-key-env VAR]] relays Natura-1 and VLM through the configured endpoints unless overridden on the command line (or via YMIR_VLM_* env vars). The runs of that page take the glove grip as run does, high by default, and the printed URL carries a stated one. An external agent drives the robot of the open page over MCP at /mcp, printed as mcpUrl, and reads how from /agent/skill.md, printed as skillUrl',
+      `serve [--station NAME] [--viewport-renderer webgl|webgpu] [--glove-grip GRIP] [--port N] [--${id}-origin WSS_ORIGIN --key-file FILE] [--vlm-base-url URL [--vlm-model MODEL] [--vlm-key-file FILE | --vlm-key-env VAR]] relays ${label} and VLM through the configured endpoints unless overridden on the command line (or via YMIR_VLM_* env vars). The runs of that page take the glove grip as run does, high by default, and the printed URL carries a stated one. An external agent drives the robot of the open page over MCP at /mcp, printed as mcpUrl, and reads how from /agent/skill.md, printed as skillUrl`,
     replay:
       'replay RECORDING.json [--record NEW.json] [--physics ENGINE] uses the recorded station and replays on the physics engine the recording names. --physics drives its commands through another engine and reports how far the two part',
     capture:
@@ -104,32 +126,47 @@ const help = {
       'teleop schema prints the ymir-ir@1 Manipulation IR JSON Schema. teleop skill [--url URL] prints, as Markdown, the SKILL.md that tells an external agent how to drive the robot over MCP at URL, http://127.0.0.1:4316/mcp unless given. teleop serve TASK.json [--port N] [--seed N] [--time-scale R] [--drift-policy continue|abort] [--headless] starts the real-time teleoperation server alongside the Ymir Workbench (or headless API-only), and serves MCP for that session at /mcp, printed as mcpUrl, and the skill for it at /agent/skill.md, printed as skillUrl. teleop compile [PROGRAM.json|SCRIPT.js] [--code JS] [--task TASK.json | --url URL] [--seed N] runs static verification and kinematic dry-run passes. teleop observe [--url URL] [--frames N] [--wait-s S] [--crop X1,Y1,X2,Y2] [--out DIR] inspects a live session. teleop exec [PROGRAM.json|SCRIPT.js] [--code JS] [--url URL] [--wait done|S] [--frames N] compiles and executes a ymir-ir@1 program or JS frontend script. teleop stop [--side left|right|both] [--url URL] halts active motion. teleop agent TASK.json [--model NAME] [--base-url URL] [--reasoning auto|off|minimal|low|medium|high|xhigh] [--service-tier auto|default|flex|priority|fast|ultrafast] [--drift-policy continue|abort] [--time-scale R] [--max-turns N] [--seed N] [--port N] [--record OUT.json] [--out REPORT.json] runs the Pi coding-agent extension against a live session',
     e2e:
       'e2e check --out NEW_DIRECTORY [--tier quick|full] [--physics ENGINE,ENGINE] [--cohort FILE.json] [--baseline DIRECTORY] [--jobs N] runs the cases of a cohort, tests/e2e/cohort.json unless given, one process per case, and compares what each came to with the reference of its engine, within the tolerance the cohort states for lengths, angles and ticks: the verdict, the numbers of the success rule and where every object and joint ended. It passes, and exits 0, only when every case of the tier ran, ended as the cohort expects and is identical or within the tolerance; a case that changed lists what lies beyond it, and one within it the digests that differ of the targets admitted, the targets held, the motion and the contacts. quick runs the cases the cohort marks, full all of them, and the engine is mujoco-wasm unless given. e2e calibrate --out NEW_DIRECTORY [--physics ENGINE,ENGINE] [--cohort FILE.json] [--jobs N] runs every case twice and writes a candidate reference per engine under the output directory, which replaces a tracked reference only when copied over it. e2e compare BEFORE_DIRECTORY AFTER_DIRECTORY reads the recordings of two checks and gives, case by case, the first tick at which they differ and how far they part',
+    // The commands a program registered, each as it describes itself.
+    ...Object.fromEntries(Object.entries(cliCommands()).map(([name, command]) => [name, command.help])),
   },
-  policies,
+  // What every command takes, and the workcell profile in effect.
+  options: {
+    workcell:
+      '--workcell NAME|PROFILE.json names the workcell profile of the command and of the processes it starts, in place of YMIR_WORKCELL_PROFILE: a name among the profile directories, or the path of a profile.json. The prepared packages must be of that profile',
+  },
+  workcell: workcellProfile().name,
+  policies: { ...policies, [traceKey]: remotePolicyProfile(stations[defaultStation(installation())]?.controller ?? '')?.policy },
   // The engine that integrates a run.
-  physics: [defaultBackend, ...hostBackends],
+  physics: physicsBackends(),
   viewportRenderers,
-  natura1ProfilesByStation: Object.fromEntries(
+  ...(offline.length && { offlineRenderers: offline }),
+  ...(renderers.length && { policyRenderers: renderers }),
+  [`${traceKey}ProfilesByStation`]: Object.fromEntries(
     Object.entries(stations).flatMap(([id, station]) =>
       station.controller ? [[id, stationPolicy({ station: { id, ...station } })]] : []
     )
   ),
   stations,
   examples: examples.map((e) => e.path),
-};
+  };
+}
 async function configuredGateway() {
   const { savedGateway } = await import('./gateway');
   const config = await savedGateway();
   if (!config)
-    throw new InputError('/configure', 'Configure the gateway first with configure --natura-1-origin WSS_ORIGIN --key-file FILE');
+    throw new InputError(
+      '/configure',
+      `Configure the gateway first with configure --${remotePolicyBrand().id}-origin WSS_ORIGIN --key-file FILE`
+    );
   return config;
 }
-async function main() {
+async function main(argv: string[]) {
   const { values, positionals } = parseArgs({
-    args: Bun.argv.slice(2),
+    args: argv,
     allowPositionals: true,
     strict: true,
     options: {
+      ...Object.fromEntries([...brandOptions('mode'), ...brandOptions('origin')].map((name) => [name, { type: 'string' as const }])),
       'viewport-renderer': { type: 'string' },
       task: { type: 'string' },
       width: { type: 'string' },
@@ -140,7 +177,6 @@ async function main() {
       success: { type: 'string' },
       model: { type: 'string' },
       'model-url': { type: 'string' },
-      'natura-1-mode': { type: 'string' },
       orchestrate: { type: 'boolean' },
       'verify-interval': { type: 'string' },
       'max-subtask-time': { type: 'string' },
@@ -148,7 +184,6 @@ async function main() {
       'instruction-style': { type: 'string' },
       'key-file': { type: 'string' },
       'key-env': { type: 'string' },
-      'natura-1-origin': { type: 'string' },
       'vlm-base-url': { type: 'string' },
       'vlm-model': { type: 'string' },
       'vlm-key-file': { type: 'string' },
@@ -176,6 +211,8 @@ async function main() {
       eye: { type: 'string' },
       'look-at': { type: 'string' },
       renderer: { type: 'string' },
+      look: { type: 'string' },
+      devices: { type: 'string' },
       jobs: { type: 'string' },
       repeat: { type: 'string' },
       seeds: { type: 'string' },
@@ -214,7 +251,13 @@ async function main() {
     },
   });
   const [op, file, ...extra] = positionals;
-  if (!op || values.help || op === 'help') return help;
+  if (!op || values.help || op === 'help') return help();
+  const stations = installation().stations,
+    brand = remotePolicyBrand();
+  const modeOptions = brandOptions('mode'),
+    originOptions = brandOptions('origin');
+  const statedOrigin = brandValue(values, 'origin'),
+    statedMode = brandValue(values, 'mode');
   // What assembles a task beside its file or in place of one.
   const assembly = ['station', 'scene', 'success', 'prompt'] as const;
   // The options of `run` a batch passes to each of its episodes.
@@ -231,7 +274,9 @@ async function main() {
     'model',
     'model-url',
     'key-file',
-    'natura-1-mode',
+    ...modeOptions,
+    'renderer',
+    'look',
     'orchestrate',
     'verify-interval',
     'max-subtask-time',
@@ -254,17 +299,19 @@ async function main() {
     validate: [...assembly],
     task: [...assembly, 'seed'],
     target: ['at', 'joint', 'rad', 'time-limit', 'station'],
-    configure: ['natura-1-origin', 'key-file', 'key-env', 'base-url', 'model', 'role', 'reasoning', 'service-tier', 'no-check'],
+    configure: [...originOptions, 'key-file', 'key-env', 'base-url', 'model', 'role', 'reasoning', 'service-tier', 'no-check'],
     models: [],
     renderer: [],
     'bench-view': ['task', 'renderer', 'out', 'width', 'height', 'seed', 'rounds'],
     serve: [
-      'viewport-renderer', 'natura-1-origin', 'key-file', 'vlm-base-url', 'vlm-model', 'vlm-key-file', 'vlm-key-env',
+      'viewport-renderer', ...originOptions, 'key-file', 'vlm-base-url', 'vlm-model', 'vlm-key-file', 'vlm-key-env',
       'reasoning', 'service-tier', 'port', 'station', 'glove-grip',
     ],
     run: [...batchRun, 'seed', 'record', 'ticks'],
     replay: ['record', 'physics'],
-    batch: [...batchRun, 'out', 'jobs', 'repeat', 'seeds', 'motion-summary'],
+    batch: [...batchRun, 'out', 'jobs', 'devices', 'repeat', 'seeds', 'motion-summary'],
+    // Present where a program registered an offline renderer.
+    ...(offlineRenderers().length && { render: ['renderer', 'out', 'width', 'height', 'view', 'look'] }),
     capture: ['viewport-renderer', 'width', 'height', ...assembly, 'seed', 'ticks', 'time-limit', 'out', 'view', 'eye', 'look-at', 'policy', 'teacher-style', 'actions', 'strip', 'glove-grip'],
     motion: [],
     e2e: ['cohort', 'baseline', 'tier', 'physics', 'jobs', 'out'],
@@ -282,7 +329,7 @@ async function main() {
     throw new InputError('/arguments', 'Unknown operation, option or extra argument');
   const stop = values['end-after-success'];
   const engines = values.physics?.split(',') ?? [];
-  const gloveGrip = chooseGloveGrip(values['glove-grip'], engines);
+  const gloveGrip = chooseGloveGrip(values['glove-grip'], engines, installation().defaultGloveGrip);
   // Refused before a batch writes anything or an engine starts.
   for (const engine of engines) checkGripEngine(gloveGrip, engine);
   if (op === 'teleop') {
@@ -365,7 +412,7 @@ async function main() {
       const payload = await readIRInput(extra[0]);
       if (values.task) {
         const rawTask = await Bun.file(resolve(values.task)).json();
-        const spec = await localManifest(values.station ? readStation(values.station, installation) : undefined);
+        const spec = await localManifest(values.station ? readStation(values.station, installation()) : undefined);
         const task = resolveTask(rawTask, spec, sceneLoader(dirname(resolve(values.task))));
         const seed = values.seed !== undefined ? Number(values.seed) : seedsOf(task)[0];
         const world = await localPhysics(spec);
@@ -414,7 +461,7 @@ async function main() {
       throw new InputError('/port', 'Expected a valid TCP port');
 
     const rawTask = await Bun.file(resolve(taskFile)).json();
-    const spec = await localManifest(values.station ? readStation(values.station, installation) : undefined);
+    const spec = await localManifest(values.station ? readStation(values.station, installation()) : undefined);
     const task = resolveTask(rawTask, spec, sceneLoader(dirname(resolve(taskFile))));
     const seed = values.seed !== undefined ? Number(values.seed) : seedsOf(task)[0];
     if (!Number.isSafeInteger(seed)) throw new InputError('/seed', 'Expected an integer seed');
@@ -508,7 +555,38 @@ async function main() {
         };
       })
     );
-    return { browser, viewportRenderers };
+    // What a program registered beside the workbench's view, each offline renderer with what it reports of itself.
+    const offline = Object.fromEntries(
+      await Promise.all(offlineRenderers().map(async (id) => [id, (await getOfflineRenderer(id)!.inspect?.()) ?? {}]))
+    );
+    return {
+      browser,
+      viewportRenderers,
+      ...(offlineRenderers().length && { offlineRenderers: offline }),
+      ...(policyRenderers().length && { policyRenderers: policyRenderers() }),
+    };
+  }
+  if (op === 'render') {
+    const renderer = values.renderer === undefined ? undefined : getOfflineRenderer(values.renderer);
+    const size = (value: string | undefined) => (value === undefined ? undefined : Number(value));
+    const [width, height] = [size(values.width), size(values.height)];
+    if (
+      !file ||
+      !renderer ||
+      [width, height].some((n) => n !== undefined && !(Number.isSafeInteger(n) && n >= 1 && n <= 8192))
+    )
+      throw new InputError(
+        '/arguments',
+        `Use render RECORDING.json --renderer ${offlineRenderers().join('|')} with a width and a height up to 8192`
+      );
+    if (!(await Bun.file(file).exists())) throw new InputError('/recording', `No recording at ${file}`);
+    return renderer.render(resolve(file), {
+      ...(values.out !== undefined && { out: resolve(values.out) }),
+      ...(width !== undefined && { width }),
+      ...(height !== undefined && { height }),
+      ...(values.view !== undefined && { view: values.view }),
+      ...(values.look !== undefined && { look: values.look }),
+    });
   }
   if (op === 'bench-view') {
     if (file || !values.task || !values.out || !isViewportRenderer(values.renderer))
@@ -590,9 +668,9 @@ async function main() {
       const config = await configuredGateway();
       return { origin: config.origin, models: await listModels(config.origin, await readKey(config.keyFile)) };
     }
-    const origin = values['natura-1-origin'],
+    const origin = statedOrigin,
       keyFile = values['key-file'];
-    if (!origin || !keyFile) throw new InputError('/configure', 'Supply --natura-1-origin and --key-file');
+    if (!origin || !keyFile) throw new InputError('/configure', `Supply --${brand.id}-origin and --key-file`);
     const config = { origin: gatewayOrigin(origin), keyFile: resolve(keyFile) };
     const models = await listModels(config.origin, await readKey(config.keyFile));
     await saveGateway(config);
@@ -782,8 +860,8 @@ async function main() {
       } = await import('../scene/builder');
       const { sceneGround, tableOf } = await import('../sim/scene');
 
-      const baseFound = load(installation.scene);
-      if (!baseFound) throw new InputError('/scene', `Unknown installation scene ${installation.scene}`);
+      const baseFound = load(installation().scene);
+      if (!baseFound) throw new InputError('/scene', `Unknown installation scene ${installation().scene}`);
       let ground = sceneGround(resolveScene(baseFound.scene, baseFound.load));
       let currentObjects: import('../scene/builder').SandboxObject[] = [];
       if (values.from) {
@@ -1004,13 +1082,13 @@ async function main() {
     const viewport = values['viewport-renderer'];
     if (viewport !== undefined && !isViewportRenderer(viewport))
       throw new InputError('/viewport-renderer', 'Choose ' + viewportRenderers.join(', '));
-    const origin = values['natura-1-origin'],
+    const origin = statedOrigin,
       key = values['key-file'],
       port = Number(values.port ?? 4316);
     if (file || Boolean(origin) !== Boolean(key) || !Number.isInteger(port) || port < 0 || port > 65535)
       throw new InputError(
         '/serve',
-        'Supply a valid port and both --natura-1-origin and --key-file for the relay'
+        `Supply a valid port and both --${brand.id}-origin and --key-file for the relay`
       );
     const { gatewayOrigin, readKey, savedGateway } = await import('./gateway');
     const saved = origin && key ? { origin, keyFile: key } : await savedGateway();
@@ -1039,7 +1117,7 @@ async function main() {
     const { build, dist } = await import('./build');
     const { serve } = await import('./serve');
     const { skillUrl } = await import('../agent/skill');
-    const station = readStation(values.station ?? 'nominal', installation);
+    const station = readStation(values.station ?? defaultStation(installation()), installation());
     await build();
     const server = serve(port, dist, config, undefined, vlmConfig);
     const url = new URL(server.url);
@@ -1052,7 +1130,7 @@ async function main() {
       url: url.href,
       mcpUrl,
       skillUrl: skillUrl(mcpUrl),
-      natura1Origin: config?.origin ?? null,
+      [`${brand.traceKey}Origin`]: config?.origin ?? null,
       vlmBaseUrl: vlmConfig?.baseUrl ?? null,
       vlmModel: vlmConfig?.model ?? null,
     };
@@ -1061,20 +1139,22 @@ async function main() {
     if (!file) throw new InputError('/arguments', 'Supply the task files');
     if (!values.out) throw new InputError('/arguments', 'Supply --out');
     readStyle(readPolicy(values.policy), values['teacher-style']);
-    readNatura1Mode(readPolicy(values.policy), values['natura-1-mode']);
+    readInferenceMode(readPolicy(values.policy), statedMode);
+    const devices = values.devices?.split(',');
     const { runBatch } = await import('./batch');
     const spec = await localManifest(values.station);
     settleTicksOf(stop, spec.physicsHz);
     return runBatch([file, ...extra], spec, {
       out: values.out,
       run: [
-        ...batchRun.flatMap((name) =>
-          name === 'physics' || values[name] === undefined || values[name] === false
+        ...batchRun.flatMap((name) => {
+          const value = (values as Record<string, unknown>)[name];
+          return name === 'physics' || value === undefined || value === false
             ? []
-            : values[name] === true
+            : value === true
               ? [`--${name}`]
-              : [`--${name}`, String(values[name])]
-        ),
+              : [`--${name}`, String(value)];
+        }),
         // Each episode is a run on one engine, which would choose its own grip. A batch that leaves the hands the
         // package's friction, since one of its engines applies no grip, says so to all of them.
         ...(values['glove-grip'] === undefined && !gloveGrip ? ['--glove-grip', 'off'] : []),
@@ -1083,6 +1163,7 @@ async function main() {
       repeat: values.repeat === undefined ? undefined : Number(values.repeat),
       seeds: seedList(values.seeds),
       jobs: values.jobs === 'auto' ? 'auto' : Number(values.jobs ?? 1),
+      ...(devices && { devices }),
       motionSummary: values['motion-summary'],
       // An embedding program's batch runs its episodes through that program, where its rules are registered.
       entry: Bun.main,
@@ -1179,8 +1260,11 @@ async function main() {
     throw new InputError('/arguments', 'Expected a seed of the task and a tick within the episode');
   const chosen = readPolicy(values.policy),
     style = readStyle(chosen, values['teacher-style']);
-  if (chosen !== 'natura-1' && (values.model || values['model-url'] || values['key-file'] || values['natura-1-mode']))
-    throw new InputError('/arguments', 'Model, key and --natura-1-mode apply only to Natura-1');
+  if (
+    chosen !== 'remote-policy' &&
+    (values.model || values['model-url'] || values['key-file'] || statedMode || values.renderer || values.look)
+  )
+    throw new InputError('/arguments', `Model, key, --${brand.id}-mode and --renderer apply only to ${brand.label}`);
   if (chosen && (values.actions !== undefined || values.teleop !== undefined))
     throw new InputError('/arguments', 'Choose a policy, --actions, or --teleop, not more than one');
   if (values.actions !== undefined && values.teleop !== undefined)
@@ -1190,7 +1274,7 @@ async function main() {
   const teleop: TeleopProgram | undefined =
     values.teleop === undefined ? undefined : readTeleopProgram(await Bun.file(values.teleop).json());
   if (op === 'capture') {
-    if (chosen === 'natura-1') throw new InputError('/policy', 'Use run to capture a Natura-1 sensor trace');
+    if (chosen === 'remote-policy') throw new InputError('/policy', `Use run to capture a ${brand.label} sensor trace`);
     if (!values.out || seeds.length !== 1)
       throw new InputError('/arguments', 'Supply --out and select one seed');
     const view = values.view ?? 'head';
@@ -1293,7 +1377,7 @@ async function main() {
       file: values.out,
       taskHash,
       seed: seeds[0],
-      policy: style === 'human' ? humanTeacherPolicy : policies[chosen ?? (actions ? 'actions' : 'hold')],
+      policy: style === 'human' ? humanTeacherPolicy : policies[chosen === 'teacher' ? chosen : actions ? 'actions' : 'hold'],
       ...(gloveGrip && { gloveGrip }),
       tick: frame.tick,
       ...(strip && { ticks: strip }),
@@ -1317,15 +1401,17 @@ async function main() {
     values['max-subtasks'] !== undefined ||
     values['instruction-style'] !== undefined
   ) {
-    if (chosen !== 'natura-1') {
-      throw new InputError('/orchestrate', '--orchestrate and its options apply only to --policy natura-1');
+    if (chosen !== 'remote-policy') {
+      throw new InputError('/orchestrate', `--orchestrate and its options apply only to --policy ${brand.id}`);
     }
     if (!values.orchestrate) {
       throw new InputError('/orchestrate', 'Pass --orchestrate to use orchestrator options');
     }
   }
-  if (chosen === 'natura-1') {
-    const natura1Mode = readNatura1Mode(chosen, values['natura-1-mode']);
+  if (chosen === 'remote-policy') {
+    const policyMode = readInferenceMode(chosen, statedMode);
+    if (values.look !== undefined && values.renderer === undefined)
+      throw new InputError('/look', 'A look applies to a run with --renderer');
     const policy = stationPolicy(spec);
     let url = values['model-url'],
       key = values['key-file'];
@@ -1336,8 +1422,8 @@ async function main() {
       key = config.keyFile;
     }
     if (!url || !key)
-      throw new InputError('/arguments', 'Natura-1 requires --model, or --model-url and --key-file');
-    let orchestrateOpts: import('./natura-1').Natura1OrchestrateOptions | undefined;
+      throw new InputError('/arguments', `${brand.label} requires --model, or --model-url and --key-file`);
+    let orchestrateOpts: import('./remote-policy').RemotePolicyOrchestrateOptions | undefined;
     if (values.orchestrate) {
       const {
         agentReasoningLevels,
@@ -1346,7 +1432,7 @@ async function main() {
         isAgentServiceTier,
       } = await import('../vlm/config');
       const { isOrchestratorInstructionStyle, orchestratorInstructionStyles } = await import(
-        '../policy/natura-1/orchestrator'
+        '../policy/remote-policy/orchestrator'
       );
       if (values.reasoning !== undefined && !isAgentReasoningLevel(values.reasoning)) {
         throw new InputError('/reasoning', `Expected one of ${agentReasoningLevels.join(', ')}`);
@@ -1416,8 +1502,8 @@ async function main() {
         maxSubtasks,
       };
     }
-    const { runNatura1 } = await import('./natura-1');
-    const { episodes, physics } = await runNatura1(
+    const { runRemotePolicy } = await import('./remote-policy');
+    const { episodes, physics } = await runRemotePolicy(
       task,
       spec,
       policy,
@@ -1429,9 +1515,10 @@ async function main() {
       values.record,
       engine,
       gloveGrip,
-      natura1Mode,
+      policyMode,
       orchestrateOpts,
-      stop === 'off' || ticks !== horizonTicks ? undefined : { settleTicks: settleTicks ?? 0 }
+      stop === 'off' || ticks !== horizonTicks ? undefined : { settleTicks: settleTicks ?? 0 },
+      values.renderer === undefined ? undefined : { id: values.renderer, look: values.look }
     );
     return {
       taskHash,
@@ -1453,7 +1540,7 @@ async function main() {
     let policy;
     for (const seed of seeds) {
       const episode = openEpisode(world, task, seed, {
-        policy: style === 'human' ? humanTeacherPolicy : chosen && policies[chosen],
+        policy: style === 'human' ? humanTeacherPolicy : chosen && policies.teacher,
         actions,
         teleop,
         horizonTicks,
@@ -1498,21 +1585,26 @@ async function main() {
     world.close();
   }
 }
-// The policy a run chose, or none.
-function readPolicy(value: string | undefined): 'teacher' | 'natura-1' | undefined {
-  if (value === undefined || value === 'teacher' || value === 'natura-1') return value;
-  throw new InputError('/policy', 'Choose teacher or natura-1. Without a policy the robot plays --actions, or holds still');
+// The policy a run chose, or none. The remote policy goes by any id the brand accepts.
+function readPolicy(value: string | undefined): 'teacher' | 'remote-policy' | undefined {
+  if (value === undefined || value === 'teacher') return value;
+  if (isRemotePolicyId(value)) return 'remote-policy';
+  throw new InputError(
+    '/policy',
+    `Choose teacher or ${remotePolicyBrand().id}. Without a policy the robot plays --actions, or holds still`
+  );
 }
 // The style of a run's teacher, or none for a run without one.
 function readStyle(policy: ReturnType<typeof readPolicy>, option: string | undefined) {
   if (policy === 'teacher') return readTeacherStyle(option, Bun.env.YMIR_TEACHER_STYLE);
   if (option !== undefined) throw new InputError('/teacher-style', 'A style applies only to --policy teacher');
 }
-function readNatura1Mode(policy: ReturnType<typeof readPolicy>, option: string | undefined): Natura1InferenceMode {
+function readInferenceMode(policy: ReturnType<typeof readPolicy>, option: string | undefined): RemotePolicyInferenceMode {
   if (option === undefined) return 'sync';
-  if (policy !== 'natura-1') throw new InputError('/natura-1-mode', '--natura-1-mode applies only to --policy natura-1');
+  const { id } = remotePolicyBrand();
+  if (policy !== 'remote-policy') throw new InputError(`/${id}-mode`, `--${id}-mode applies only to --policy ${id}`);
   if (option === 'sync' || option === 'async') return option;
-  throw new InputError('/natura-1-mode', 'Choose sync or async');
+  throw new InputError(`/${id}-mode`, 'Choose sync or async');
 }
 // Drives a recording's targets again on the package it names, on its own engine or, to measure how far two engines
 // part, on another.
@@ -1561,15 +1653,38 @@ async function replay(file: string, record: string | undefined, physics: string 
     world.close();
   }
 }
-try {
-  process.stdout.write(JSON.stringify(await main()) + '\n');
-} catch (error) {
-  process.stderr.write(
-    JSON.stringify({
-      ...(error instanceof Natura1Failure ? { tick: error.tick, cleanup: error.cleanup } : {}),
-      field: error instanceof InputError ? error.field : undefined,
-      error: error instanceof Error ? error.message : String(error),
-    }) + '\n'
-  );
-  process.exitCode = 1;
+// Runs one command line and prints its result as one line of JSON on stdout, or its error on stderr with exit code
+// 1. A program that embeds the simulator imports what it registers and then calls this with its own arguments. The
+// modules YMIR_HOST_EXTENSIONS lists load first, then --workcell names the workcell profile, and a registered
+// command or replay handler runs in place of the simulator's own.
+export async function runCli(argv: string[] = Bun.argv.slice(2)): Promise<void> {
+  try {
+    await loadHostExtensions();
+    const args = [...argv];
+    // The workcell profile of this command and of the processes it starts.
+    const at = args.findIndex((arg) => arg === '--workcell' || arg.startsWith('--workcell='));
+    if (at >= 0) {
+      const [flag, inline] = args[at].split(/=(.*)/s);
+      const name = inline ?? args[at + 1];
+      if (flag !== '--workcell' || !name) throw new InputError('/workcell', 'Supply --workcell NAME or PROFILE.json');
+      args.splice(at, inline === undefined ? 2 : 1);
+      process.env.YMIR_WORKCELL_PROFILE = name;
+    }
+    const ctx: CliContext = { entry: Bun.main, coreRoot: root };
+    const [op, ...rest] = args;
+    const input = op === 'replay' ? rest.find((arg) => !arg.startsWith('-')) : undefined;
+    const registered = (op && cliCommand(op)?.run) || (input !== undefined ? replayHandler(input) : undefined);
+    const result = registered ? await registered(rest, ctx) : await main(args);
+    if (result !== undefined) process.stdout.write(JSON.stringify(result) + '\n');
+  } catch (error) {
+    process.stderr.write(
+      JSON.stringify({
+        ...(error instanceof RemotePolicyFailure ? { tick: error.tick, cleanup: error.cleanup } : {}),
+        field: error instanceof InputError ? error.field : undefined,
+        error: error instanceof Error ? error.message : String(error),
+      }) + '\n'
+    );
+    process.exitCode = 1;
+  }
 }
+if (import.meta.main) await runCli();

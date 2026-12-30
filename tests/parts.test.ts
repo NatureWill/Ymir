@@ -3,7 +3,7 @@ import push from '../examples/push.json';
 import { localManifest, localPhysics } from '../src/host/local';
 import { openDynamics } from '../src/host/sidecar';
 import type { Dynamics } from '../src/physics/backend';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import type { Workcell } from '../src/sim/contract';
 import type { Physics } from '../src/physics/mujoco';
 import { compareRecording, readRecording } from '../src/sim/recording';

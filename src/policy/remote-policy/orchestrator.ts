@@ -1,13 +1,13 @@
 import type { Workcell } from '../../sim/contract';
-import type { Natura1Trace } from '../../sim/recording';
+import type { RemotePolicyTrace } from '../../sim/recording';
 import type { Geometry } from './controller';
 import {
-  Natura1Run,
+  RemotePolicyRun,
   type Connect,
   type ConnectionState,
   type EpisodeHost,
   type ExposeOptions,
-  type Natura1InferenceMode,
+  type RemotePolicyInferenceMode,
 } from './run';
 
 export const orchestratorInstructionStyles = ['concise', 'primary_action', 'dense_description'] as const;
@@ -113,17 +113,17 @@ export interface SubtaskExecutionOutcome {
   keyframes: { label: string; simTimeS: number; jpegBase64: string }[];
 }
 
-export interface ExecuteNatura1SubtaskParams {
+export interface ExecuteRemotePolicySubtaskParams {
   host: EpisodeHost;
   spec: Workcell;
   geometry: Geometry;
   seed: number;
-  natura1Model: string;
+  policyModel: string;
   horizonTicks: number;
   confirmedUntilTick: number;
   connect: Connect;
-  renderer?: Natura1Trace['renderer'];
-  natura1Mode?: Natura1InferenceMode;
+  renderer?: RemotePolicyTrace['renderer'];
+  policyMode?: RemotePolicyInferenceMode;
   instruction: string;
   maxSimS: number;
   verifyIntervalSimS: number;
@@ -137,7 +137,7 @@ export interface ExecuteNatura1SubtaskParams {
     observationMode: 'normal' | 'extended';
     frames: TemporalFrameSample[];
   }) => Promise<VerifierVerdict>;
-  onRunCreated?: (run: Natura1Run) => void;
+  onRunCreated?: (run: RemotePolicyRun) => void;
   onState?: (state: ConnectionState) => void;
   onVerifyStart?: (info: {
     observationMode: 'normal' | 'extended';
@@ -333,7 +333,7 @@ export class SimTemporalWindow {
   }
 }
 
-// Maps a subtask Natura1Run's 0-based ticks onto an outer EpisodeHost at `baseTick`.
+// Maps a subtask RemotePolicyRun's 0-based ticks onto an outer EpisodeHost at `baseTick`.
 export function createOffsetEpisodeHost(
   outer: EpisodeHost,
   baseTick: number,
@@ -364,8 +364,8 @@ export function createOffsetEpisodeHost(
   };
 }
 
-// Executes one atomic Natura-1 subtask continuously while polling background temporal Verifier checks.
-export async function executeNatura1Subtask(params: ExecuteNatura1SubtaskParams): Promise<SubtaskExecutionOutcome> {
+// Executes one atomic remote-policy subtask continuously while polling background temporal Verifier checks.
+export async function executeRemotePolicySubtask(params: ExecuteRemotePolicySubtaskParams): Promise<SubtaskExecutionOutcome> {
   const hz = params.spec.physicsHz;
   let untilTick = params.confirmedUntilTick;
   const aborted = () => Boolean(params.signal?.aborted || params.shouldStop?.());
@@ -415,10 +415,10 @@ export async function executeNatura1Subtask(params: ExecuteNatura1SubtaskParams)
     untilTick = Math.max(untilTick, absUntil);
   });
 
-  const run = new Natura1Run(
+  const run = new RemotePolicyRun(
     { prompt: params.instruction, horizonTicks: remainingHorizon },
     params.seed,
-    params.natura1Model,
+    params.policyModel,
     params.spec,
     params.geometry,
     { tick: 0, joints: st.joints, targets: st.joints, objectPoses: [] },
@@ -426,7 +426,7 @@ export async function executeNatura1Subtask(params: ExecuteNatura1SubtaskParams)
     params.connect,
     params.onState,
     params.renderer,
-    params.natura1Mode ?? 'sync'
+    params.policyMode ?? 'sync'
   );
   params.onRunCreated?.(run);
 
@@ -474,7 +474,7 @@ export async function executeNatura1Subtask(params: ExecuteNatura1SubtaskParams)
         break;
       }
 
-      // Bound how far unthrottled simulation can outrun an in-flight Verifier check so fast Natura-1
+      // Bound how far unthrottled simulation can outrun an in-flight Verifier check so fast policy
       // rollouts do not burn extra horizon seconds after a subtask has already succeeded or failed.
       if (
         inflight &&

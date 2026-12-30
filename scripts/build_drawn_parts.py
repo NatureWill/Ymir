@@ -1,6 +1,6 @@
 """Builds what is drawn of the robot beyond the visuals of its description: `assets/hardware/rokae-wuji-drawn.npz`.
 
-The station's hands wear a knitted glove with a metal plate and a screw on the back of each fingertip, and link 6 of
+The station's hands wear a knitted glove with a metallic plate and a screw on the back of each fingertip, and link 6 of
 each arm ends in an anodized cap. The robot description has none of them, so this script models them on the description:
 
 1. It puts the 21 moving links of a hand and its 21 covers into a bind pose in wrist coordinates and checks them against
@@ -268,7 +268,8 @@ def _sample_surface_points(verts: np.ndarray, faces: np.ndarray, n_samples: int)
 
 def _compile_robot(urdf_zip: Path):
     """The archive's robot as the workcell build compiles it, without what this script makes."""
-    height = prepare_workcell.read_workcell()["stations"]["nominal"]["mountHeightM"]
+    profile = prepare_workcell.read_profile()
+    height = profile["stations"][profile["defaultStation"]]["mountHeightM"]
     with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(urdf_zip) as archive:
         archive.extractall(directory)
         urdf = next(n for n in archive.namelist() if n.endswith("urdf/dex_rokae_wuji_v2_head.urdf"))

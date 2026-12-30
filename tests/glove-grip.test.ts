@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { localManifest, localPhysics, root } from '../src/host/local';
 import { checkGripEngine, chooseGloveGrip, parseGloveGrip, type GloveGrip } from '../src/physics/glove-grip';
 import type { Physics } from '../src/physics/mujoco';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { policies, type Workcell } from '../src/sim/contract';
 import { Playback } from '../src/sim/playback';
 import { compareRecording, readRecording, type Recording } from '../src/sim/recording';

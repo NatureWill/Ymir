@@ -1,9 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { defaultBackend, hostBackends, type Backend } from '../physics/backend';
-import { readTrace } from '../policy/natura-1/recording';
+import { defaultBackend, physicsBackend, physicsBackends, type Backend } from '../physics/backend';
+import { readTrace } from '../policy/remote-policy/recording';
 import { canonical, fingerprint, InputError, isObject } from '../sim/contract';
-import { compareRecording, readRecording, recordingFormat, type Recording } from '../sim/recording';
+import { compareRecording, isRecordingFormat, readRecording, type Recording } from '../sim/recording';
 import { localReplayManifest, root, saveNew } from './local';
 
 export const cohortFormat = 'ymir-e2e-cohort@1';
@@ -356,9 +356,9 @@ async function plan(options: E2eOptions) {
   if (
     !physics.length ||
     new Set(physics).size !== physics.length ||
-    physics.some((engine) => engine !== defaultBackend && !(hostBackends as readonly string[]).includes(engine))
+    physics.some((engine) => engine !== defaultBackend && !physicsBackend(engine))
   )
-    throw new InputError('/physics', `Choose distinct engines of ${[defaultBackend, ...hostBackends].join(', ')}`);
+    throw new InputError('/physics', `Choose distinct engines of ${physicsBackends().join(', ')}`);
   const file = Bun.file(options.cohort);
   if (!(await file.exists())) throw new InputError('/cohort', `No cohort at ${options.cohort}`);
   return { cohort: readCohort(await file.json()), directory: dirname(resolve(options.cohort)) };
@@ -561,7 +561,7 @@ export async function compareE2e(before: string, after: string) {
     }
   };
   const engines = [];
-  for (const engine of [defaultBackend, ...hostBackends]) {
+  for (const engine of physicsBackends()) {
     const [ours, theirs] = [names(before, engine), names(after, engine)];
     if (!ours.length && !theirs.length) continue;
     const id = (name: string) => name.replace(/\.json$/, '');
@@ -571,7 +571,7 @@ export async function compareE2e(before: string, after: string) {
       const inputs = [await load(before), await load(after)];
       // A hardware case leaves its report where an episode leaves its recording. The check's own differences are
       // its comparison.
-      if (inputs.some((input) => !isObject(input) || input.format !== recordingFormat)) {
+      if (inputs.some((input) => !isObject(input) || !isRecordingFormat(input.format))) {
         cases.push({ id: id(name), comparable: false, reason: 'Not the recording of an episode' });
         continue;
       }

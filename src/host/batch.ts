@@ -1,9 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultBackend, hostBackends } from '../physics/backend';
+import { defaultBackend, physicsBackend, physicsBackends } from '../physics/backend';
 import type { Physics } from '../physics/mujoco';
-import { readTrace } from '../policy/natura-1/recording';
+import { readTrace } from '../policy/remote-policy/recording';
+import { isRemotePolicyId } from '../policy/remote-policy/registry';
 import { fingerprint, InputError, type Workcell } from '../sim/contract';
 import { readRecording } from '../sim/recording';
 import { resolveTask, seedsOf } from '../task/task';
@@ -26,6 +27,10 @@ export interface BatchOptions {
   seeds?: number[];
   // How many episodes run at a time, 1 unless given, or `auto` for as many as the host has processors.
   jobs?: number | 'auto';
+  // The devices the episodes of an engine that integrates on a GPU share, by the names the engine knows them by.
+  // Such an engine's episodes then run one per device at a time, each told its device in YMIR_PHYSICS_DEVICE, beside
+  // the `jobs` episodes of the other engines.
+  devices?: string[];
   // The script each episode's process runs: the command line of the program that embeds the simulator, with its
   // rules and teachers, or the simulator's own.
   entry?: string;
@@ -62,10 +67,11 @@ interface Job {
   engine: string | undefined;
   run: number;
 }
-// Episodes that wait, and how many workers take them.
+// Episodes that wait, and how many workers take them. The workers of a pool of devices each hold one of them.
 interface Pool {
   queue: Job[];
   workers: number;
+  devices?: string[];
 }
 const judged = (episode: Outcome) => typeof episode.success === 'boolean';
 // How an engine's episodes came out beside the reference engine's first run of the same seed, task by task: how
@@ -126,9 +132,17 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
   if (
     !engines.length ||
     new Set(engines).size !== engines.length ||
-    options.physics?.some((engine) => engine !== defaultBackend && !(hostBackends as readonly string[]).includes(engine))
+    options.physics?.some((engine) => engine !== defaultBackend && !physicsBackend(engine))
   )
-    throw new InputError('/physics', `Choose distinct engines of ${[defaultBackend, ...hostBackends].join(', ')}`);
+    throw new InputError('/physics', `Choose distinct engines of ${physicsBackends().join(', ')}`);
+  // The engines that integrate on a device of their own, whose episodes the devices are shared among.
+  const { devices } = options,
+    onDevice = (engine: string | undefined) =>
+      devices !== undefined && engine !== undefined && physicsBackend(engine)?.deviceKind === 'gpu';
+  if (devices && (!devices.length || new Set(devices).size !== devices.length || devices.some((d) => !/^[\w:.-]+$/.test(d))))
+    throw new InputError('/devices', 'Expected distinct device names');
+  if (devices && !engines.some(onDevice))
+    throw new InputError('/devices', 'No engine of this batch integrates on a device. Name one with --physics');
   const { seeds } = options;
   if (seeds && (!seeds.length || seeds.some((seed) => !Number.isSafeInteger(seed) || seed < 0)))
     throw new InputError('/seeds', 'Expected seeds');
@@ -176,9 +190,16 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
   const queue = tasks.flatMap((entry) =>
     seedsOf(entry.task).flatMap((seed) => engines.map((engine): Job => ({ entry, seed, engine, run: 1 })))
   );
-  const jobs = jobsOf(options.jobs ?? 1, queue.length);
-  const poolOf = (queue: Job[], workers: number): Pool => ({ queue, workers: Math.min(workers, queue.length) });
-  const pools = [poolOf(queue, jobs)];
+  const shared = queue.filter((job) => !onDevice(job.engine)),
+    bound = queue.filter((job) => onDevice(job.engine));
+  const jobs = jobsOf(options.jobs ?? 1, shared.length);
+  const poolOf = (queue: Job[], workers: number, devices?: string[]): Pool => ({
+    queue,
+    workers: Math.min(workers, queue.length),
+    ...(devices && { devices }),
+  });
+  // The episodes of the engines on devices wait apart from the others, one worker per device.
+  const pools = [poolOf(shared, jobs), ...(devices && bound.length ? [poolOf(bound, devices.length, devices)] : [])];
   // One model for the kinematics of every recording, as `sim motion` builds one for its own.
   const world = options.motionSummary ? await localPhysics(spec) : undefined;
   const running = new Set<Bun.Subprocess>();
@@ -193,7 +214,7 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   // What the runs have in common, as the first to finish states it, and each engine as its first run states it.
-  const shared: Record<string, unknown> = {},
+  const common: Record<string, unknown> = {},
     backends = new Map<string, unknown>();
   // The engines whose episodes are queued again, since a run on them said it does not repeat itself.
   const repeated = new Set<string | undefined>();
@@ -206,7 +227,7 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
       return { motionError: error instanceof Error ? error.message : String(error) };
     }
   };
-  const worker = async (pool: Pool) => {
+  const worker = async (pool: Pool, device?: string) => {
     while (!stopped) {
       const job = pool.queue.shift();
       if (!job) {
@@ -227,7 +248,7 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
         {
           stdout: 'pipe',
           stderr: 'pipe',
-          env: process.env,
+          env: device === undefined ? process.env : { ...process.env, YMIR_PHYSICS_DEVICE: device },
         }
       );
       running.add(child);
@@ -252,15 +273,17 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
       const which = { seed, ...(across && { physics: engine }), ...(job.run > 1 && { repeat: job.run }) };
       if (run && typeof episode?.success === 'boolean') {
         const { episodes: _, taskHash: __, horizonTicks, ...settings } = run,
-          { physics, ...common } = settings;
-        if (!Object.keys(shared).length) Object.assign(shared, across ? common : settings);
+          { physics, ...rest } = settings;
+        if (!Object.keys(common).length) Object.assign(common, across ? rest : settings);
         if (across && !backends.has(engine!)) backends.set(engine!, physics);
         entry.horizonTicks = horizonTicks;
         const outcome: Outcome = { ...episode, ...which, recording, wallSeconds };
         entry.episodes.push(outcome);
+        // An engine says that its runs do not repeat themselves, as it starts or where it is registered.
         const varies =
           (physics as { repeatable?: boolean } | undefined)?.repeatable === false ||
-          (run.policy as { id?: string } | undefined)?.id === 'natura-1';
+          (engine !== undefined && physicsBackend(engine)?.repeatable === false) ||
+          isRemotePolicyId((run.policy as { id?: string } | undefined)?.id);
         // The engine's first run to finish says so for all its episodes, which then need not wait for their own.
         if (varies && repeat > 1 && !repeated.has(engine)) {
           repeated.add(engine);
@@ -288,7 +311,9 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
     }
   };
   try {
-    await Promise.all(pools.flatMap((pool) => Array.from({ length: pool.workers }, () => worker(pool))));
+    await Promise.all(
+      pools.flatMap((pool) => Array.from({ length: pool.workers }, (_, n) => worker(pool, pool.devices?.[n])))
+    );
   } finally {
     world?.close();
     process.off('SIGINT', stop);
@@ -326,9 +351,10 @@ export async function runBatch(files: string[], spec: Workcell, options: BatchOp
     });
   const all = tasks.flatMap(({ episodes }) => episodes);
   const summary = {
-    ...shared,
+    ...common,
     run: options.run,
     jobs,
+    ...(devices ? { devices } : {}),
     ...(repeat > 1 ? { repeat } : {}),
     ...(seeds ? { seeds } : {}),
     ...(refused ? { refused } : {}),

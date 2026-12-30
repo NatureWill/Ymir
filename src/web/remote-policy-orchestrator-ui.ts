@@ -1,20 +1,22 @@
-import type { OrchestratorSceneObject } from '../agent/natura-1-orchestrator';
-import type { Geometry } from '../policy/natura-1/controller';
+import { workbenchFeatures } from './features';
+import type { OrchestratorSceneObject } from '../agent/remote-policy-orchestrator';
+import type { Geometry } from '../policy/remote-policy/controller';
 import {
-  executeNatura1Subtask,
+  executeRemotePolicySubtask,
   type OrchestratorPhase,
   type OrchestratorSnapshot,
   type SubtaskExecutionOutcome,
   type TemporalFrameSample,
   type VerifierVerdict,
-} from '../policy/natura-1/orchestrator';
-import type { Connect, ConnectionState, EpisodeHost, Natura1InferenceMode, Natura1Run } from '../policy/natura-1/run';
+} from '../policy/remote-policy/orchestrator';
+import type { Connect, ConnectionState, EpisodeHost, RemotePolicyInferenceMode, RemotePolicyRun } from '../policy/remote-policy/run';
 import type { Workcell } from '../sim/contract';
 import type { Key } from './locale';
 
-const ENABLED_STORAGE = 'ymir-natura-1-orchestrate';
+// Whether the operator turned the orchestrator on, kept in this browser under the policy's id.
+const enabledStorage = () => `ymir-${workbenchFeatures().policyId}-orchestrate`;
 
-export interface Natura1OrchestratorUIHooks {
+export interface RemotePolicyOrchestratorUIHooks {
   t(key: Key): string;
   getVlmModel(): string;
   onChange(): void;
@@ -26,8 +28,8 @@ export interface RunBrowserOrchestratorParams {
   seed: number;
   spec: Workcell;
   geometry: Geometry;
-  natura1Model: string;
-  natura1Mode: Natura1InferenceMode;
+  policyModel: string;
+  policyMode: RemotePolicyInferenceMode;
   horizonTicks: number;
   confirmedUntilTick: number;
   sceneObjects: OrchestratorSceneObject[];
@@ -35,21 +37,21 @@ export interface RunBrowserOrchestratorParams {
   connect: Connect;
   getState: () => { tick: number; joints: number[]; done: boolean; goalSuccess?: boolean };
   captureHeadJpeg: (scale?: number) => string;
-  onRunCreated: (run: Natura1Run) => void;
+  onRunCreated: (run: RemotePolicyRun) => void;
   onConnectionState: (state: ConnectionState) => void;
   onConfirmedUntil: (untilTick: number) => void;
   shouldStop: () => boolean;
 }
 
-export class Natura1OrchestratorUI {
+export class RemotePolicyOrchestratorUI {
   enabled: boolean;
   snapshot?: OrchestratorSnapshot;
   private ws?: WebSocket;
   private running = false;
 
-  constructor(private readonly hooks: Natura1OrchestratorUIHooks) {
-    this.enabled = localStorage.getItem(ENABLED_STORAGE) === '1';
-    const toggle = document.getElementById('natura-1-orchestrate') as HTMLInputElement | null;
+  constructor(private readonly hooks: RemotePolicyOrchestratorUIHooks) {
+    this.enabled = localStorage.getItem(enabledStorage()) === '1';
+    const toggle = document.getElementById('remote-policy-orchestrate') as HTMLInputElement | null;
     if (toggle) {
       toggle.checked = this.enabled;
       toggle.addEventListener('change', () => {
@@ -58,7 +60,7 @@ export class Natura1OrchestratorUI {
           return;
         }
         this.enabled = toggle.checked;
-        localStorage.setItem(ENABLED_STORAGE, this.enabled ? '1' : '0');
+        localStorage.setItem(enabledStorage(), this.enabled ? '1' : '0');
         this.render(false);
         this.hooks.onChange();
       });
@@ -101,7 +103,7 @@ export class Natura1OrchestratorUI {
   }
 
   render(locked: boolean) {
-    const toggle = document.getElementById('natura-1-orchestrate') as HTMLInputElement | null;
+    const toggle = document.getElementById('remote-policy-orchestrate') as HTMLInputElement | null;
     const badge = document.getElementById('ao-phase-badge');
     const panel = document.getElementById('ao-panel');
     if (!toggle || !badge || !panel) return;
@@ -195,7 +197,7 @@ export class Natura1OrchestratorUI {
     this.running = true;
     let untilTick = params.confirmedUntilTick;
 
-    const wsUrl = new URL('/agent/natura-1-orchestrate', location.href);
+    const wsUrl = new URL(workbenchFeatures().wsOrchestratePath, location.href);
     wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 
     const pendingVerify = new Map<string, { resolve(v: VerifierVerdict): void; reject(e: Error): void }>();
@@ -298,17 +300,17 @@ export class Natura1OrchestratorUI {
               return { jpeg: params.captureHeadJpeg(scale) };
             }
             if (msg.method === 'execute_subtask') {
-              const outcome: SubtaskExecutionOutcome = await executeNatura1Subtask({
+              const outcome: SubtaskExecutionOutcome = await executeRemotePolicySubtask({
                 host: params.host,
                 spec: params.spec,
                 geometry: params.geometry,
                 seed: params.seed,
-                natura1Model: params.natura1Model,
+                policyModel: params.policyModel,
                 horizonTicks: params.horizonTicks,
                 confirmedUntilTick: untilTick,
                 connect: params.connect,
                 renderer: 'ymir-studio@1',
-                natura1Mode: params.natura1Mode,
+                policyMode: params.policyMode,
                 instruction: String(rpcParams.instruction ?? ''),
                 maxSimS: typeof rpcParams.maxSimS === 'number' ? rpcParams.maxSimS : 16,
                 verifyIntervalSimS:

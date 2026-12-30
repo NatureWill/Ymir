@@ -1,6 +1,6 @@
 import { arch, cpus, loadavg, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultBackend, hostBackends, type Backend, type Dynamics } from '../physics/backend';
+import { defaultBackend, physicsBackend, physicsBackends, type Backend, type Dynamics } from '../physics/backend';
 import { canonical, InputError, isObject, policies } from '../sim/contract';
 import { openEpisode } from '../task/open';
 import { readActions, resolveTask, seedsOf } from '../task/task';
@@ -74,8 +74,8 @@ const runOf = (entry: Case, directory: string, engine: string) => [
 export async function runBench(options: BenchOptions): Promise<BenchResult> {
   const { physics: engine, rounds } = options;
   if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 100) throw new InputError('/rounds', 'Expected 1 to 100 rounds');
-  if (engine !== defaultBackend && !(hostBackends as readonly string[]).includes(engine))
-    throw new InputError('/physics', `Choose one engine of ${[defaultBackend, ...hostBackends].join(', ')}`);
+  if (engine !== defaultBackend && !physicsBackend(engine))
+    throw new InputError('/physics', `Choose one engine of ${physicsBackends().join(', ')}`);
   const file = Bun.file(options.cohort);
   if (!(await file.exists())) throw new InputError('/cohort', `No cohort at ${options.cohort}`);
   const directory = dirname(resolve(options.cohort)),

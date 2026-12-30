@@ -68,6 +68,38 @@
       }
     }
   },
+  "wristCameras": {
+    "source": "Calibrated eye-in-hand wrist cameras of the nominal station at its 0.40 m mount. imageSize is the calibration image, width then height in pixels, and focalLengthPx each camera's horizontal then vertical focal length in pixels of it. bodyFromCamera is the camera's frame in the last link of its arm, a row-major 4 x 4 transform with +X right, +Y up and the view along -Z. hiddenParts are substrings of the names of the drawn parts no wrist camera sees: the last link, the flange and the camera mount around the lens.",
+    "imageSize": [864, 486],
+    "left": {
+      "body": "AR5-5_08L-W4C6C11_link7",
+      "focalLengthPx": [309.0339, 308.8247],
+      "bodyFromCamera": [
+        -0.7311204539167484, -0.6688108629300953, -0.1347401628738397, -0.04074056906676415,
+        -0.6817436836070958, 0.7085948560934672, 0.18198593291709822, 0.040987105898664965,
+        -0.02623798251382416, 0.22491189284824326, -0.9740257741605324, 0.11210981053453802,
+        0, 0, 0, 1
+      ]
+    },
+    "right": {
+      "body": "AR5-5_08R-W4C1C9-ZY2_link7",
+      "focalLengthPx": [313.4803, 313.5252],
+      "bodyFromCamera": [
+        0.7247596360179491, -0.669874633522951, -0.1612186259760998, -0.04406223182919909,
+        -0.6878394173004625, -0.71703699491277, -0.11284894299116933, -0.04227175183449799,
+        -0.04000507476420649, 0.19268088459667185, -0.9804456490311709, 0.11370040254209843,
+        0, 0, 0, 1
+      ]
+    },
+    "hiddenParts": ["_link7_visual_", "_flan_link", "_step_part_"]
+  },
+  "tcanvas": {
+    "source": "The 448 x 384 composite observation of the T-Canvas checkpoints. The head view is drawn at the head camera's calibrated vertical focal length for an 864 x 486 image and fitted 252 rows high, 2 rows down the 256-row band at the top. The two wrist views follow side by side below that band, each 224 columns wide and fitted 126 rows high, 1 row down.",
+    "width": 448,
+    "height": 384,
+    "head": { "imageSize": [864, 486], "focalLengthPx": 466.6, "height": 256, "fittedHeight": 252, "padY": 2 },
+    "wrist": { "width": 224, "fittedHeight": 126, "padY": 1 }
+  },
   "finishes": {
     "source": "Surface finishes (sRGB base color, roughness, metallic, and optional normal map) for each drawn part of the robot in the Three.js renderer.",
     "kinds": {

@@ -29,14 +29,14 @@ export interface Hand {
 const radians = (degrees: number[]) => degrees.map((d) => (d * Math.PI) / 180);
 
 // The workcell's Wuji v2 hand.
-// PINCH follows the posture measured in the grasps of a Natura-1 route that stacks 50 mm blocks, with the index finger
+// PINCH follows the posture measured in the grasps of a model policy route that stacks 50 mm blocks, with the index finger
 // curled further so that its pad meets the face beside the middle finger's.
 // OPEN opens the way a person preshapes a precision grip from above: the thumb swings out, and the knuckles extend
 // while the finger joints stay bent, so the pads keep facing each other, part by like amounts and arch over the
 // block's edge. The ring and little finger are spread enough to stay clear of each other.
 // In PRESS the thumb keeps closing along the synergy. A finger curls its two outer joints, which presses the pad
 // against the face and keeps the rest of the finger off the object's top edge.
-// AROUND draws the ring and little finger in beside the middle finger, as that Natura-1 route holds a can.
+// AROUND draws the ring and little finger in beside the middle finger, as that model policy route holds a can.
 const wujiPinch = radians([47, -29, 11, 2, 24, -7, 36, 30, 33, -10, 33, 35, 28, -6, 32, 33, 22, -4, 20, 25]);
 // The hook's fingers, the same at each of the four.
 const fingers = (mcp: number, pip: number, dip: number) => [mcp, 0, pip, dip, mcp, 0, pip, dip, mcp, 0, pip, dip, mcp, 0, pip, dip];

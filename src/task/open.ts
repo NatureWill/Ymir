@@ -1,4 +1,4 @@
-import { InputError, manipulationPolicy, policies, type PolicyProfile } from '../sim/contract';
+import { InputError, isRemotePolicy, policies, type PolicyProfile, type RemotePolicy } from '../sim/contract';
 import { AppendedActions, hold, playback } from '../sim/controllers/actions';
 import { teacherFor } from './teachers/source';
 import { TeleopController, type TeleopProgram } from './teleop';
@@ -6,16 +6,16 @@ import { Episode, type EndAfterSuccessOptions } from '../sim/episode';
 import type { Dynamics } from '../physics/backend';
 import type { GloveGrip } from '../physics/glove-grip';
 import type { Physics } from '../physics/mujoco';
-import type { Recording } from '../sim/recording';
+import { traceOf, type Recording } from '../sim/recording';
 import { Scorer, sceneOf } from '../sim/scoring';
 import type { EpisodeSpec } from '../sim/spec';
 import { goalOf, instantiate, type Actions, type Task } from './task';
 
 export interface OpenOptions {
   endAfterSuccess?: EndAfterSuccessOptions;
-  // What controls the robot: the task's teacher, a Natura-1 session, or interactive/scripted teleoperation. Without it
-  // the episode plays the actions it is given, or holds still.
-  policy?: Extract<PolicyProfile, { id: 'teacher' | 'natura-1' | 'teleop' }>;
+  // What controls the robot: the task's teacher, a remote policy session, or interactive/scripted teleoperation.
+  // Without it the episode plays the actions it is given, or holds still.
+  policy?: Extract<PolicyProfile, { id: 'teacher' | 'teleop' }> | RemotePolicy;
   actions?: Actions;
   // Scripted atomic teleoperation program, or a callback receiving the live TeleopController.
   teleop?: TeleopProgram;
@@ -35,11 +35,11 @@ export function openEpisode(world: Physics, task: Task, seed: number, options: O
   if ((policy && actions) || (teleop && actions) || (teleop && policy && policy.id !== 'teleop'))
     throw new InputError('/policy', 'Choose one control source: a policy, actions, or teleop');
   if (policy?.id === 'teacher' && !goal) throw new InputError('/policy', 'The teacher performs a success rule. Give the run one');
-  const resolvedPolicy = teleop ? policies.teleop : (policy ?? (actions ? policies.actions : policies.hold));
+  const resolvedPolicy: PolicyProfile = teleop ? policies.teleop : (policy ?? (actions ? policies.actions : policies.hold));
   return new Episode(world, spec, {
     policy: resolvedPolicy,
     controller: (world) =>
-      resolvedPolicy.id === 'natura-1'
+      isRemotePolicy(resolvedPolicy)
         ? new AppendedActions()
         : resolvedPolicy.id === 'teleop'
           ? new TeleopController(world, spec.scene.ground.surfaces[0].topM, teleop)
@@ -63,7 +63,7 @@ export function replayEpisode(world: Physics, source: Recording, options: Pick<O
     controller: () => playback(source.issued),
     ...judged(world, source.spec, source.goal),
     capture: true,
-    natura1: source.natura1,
+    trace: traceOf(source),
     dynamics: options.dynamics,
     gloveGrip: source.gloveGrip,
   });

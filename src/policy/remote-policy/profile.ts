@@ -1,6 +1,9 @@
 import { sha256, type Workcell } from '../../sim/contract';
-import type { Natura1Trace } from '../../sim/recording';
+import type { RemotePolicyTrace } from '../../sim/recording';
+import { brandLabel } from './registry';
 
+// The digest of the training geometry the joint PCHIP profiles were trained with, which a workcell profile that
+// states none of its own uses.
 export const geometryHash = 'b79a578beccccae0a23616c5a479b236d5856d700e904efc08f73900d4244d7e';
 export const publicationTicks = 20;
 // The synchronous 448 × 256 client holds its last target from a block's end until the next reply is
@@ -22,10 +25,18 @@ interface Geometry {
   orientation_correction: Record<Side, Matrix>;
   head_pose9: number[];
 }
-export async function trainingGeometry(bytes: Uint8Array<ArrayBuffer>): Promise<Geometry> {
-  if ((await sha256(bytes)) !== geometryHash)
-    throw new Error('Incorrect Natura-1 FK geometry. Run bun run prepare:workcell');
-  return JSON.parse(new TextDecoder().decode(bytes));
+const digests = new WeakMap<object, string>();
+// The training geometry of the prepared workcell, whose digest is the one its installation states.
+export async function trainingGeometry(bytes: Uint8Array<ArrayBuffer>, expected = geometryHash): Promise<Geometry> {
+  const digest = await sha256(bytes);
+  if (digest !== expected) throw new Error(`Incorrect ${brandLabel()} FK geometry. Run bun run prepare:workcell`);
+  const geometry: Geometry = JSON.parse(new TextDecoder().decode(bytes));
+  digests.set(geometry, digest);
+  return geometry;
+}
+// The digest of a training geometry, which a session trace records.
+export function geometryDigest(geometry: object): string {
+  return digests.get(geometry) ?? geometryHash;
 }
 function multiply(a: Matrix, b: Matrix): Matrix {
   return a.map((row) => b[0].map((_, j) => row.reduce((sum, v, i) => sum + v * b[i][j], 0)));
@@ -77,7 +88,7 @@ function layout(g: Geometry, q: number[], head: number[]) {
     ...head,
   ].map(Math.fround);
 }
-export type Anchor = Natura1Trace['anchor'];
+export type Anchor = RemotePolicyTrace['anchor'];
 export function bootstrap(g: Geometry, anchor: Anchor, measured: number[], held: number[], camera: number[]) {
   if (anchor === 'initial_command') return layout(g, held, g.head_pose9);
   // Three.js world-from-camera -> optical axes, with the fixed rig translation removed.
@@ -99,7 +110,7 @@ export function history(g: Geometry, dispatched: number[][]) {
   return window.filter((_, i) => i % 3 === 0).map((row) => layout(g, row.map(Math.fround), identityHead));
 }
 // Re-encode the 8 executed 10 Hz knots (`rows[2::3]` of a 24-row 30 Hz block) into nominal
-// natura-1-training.json coordinates + identity head SE(3) for zero-wait T-Canvas `block_state` rollouts.
+// training-geometry coordinates + identity head SE(3) for zero-wait T-Canvas `block_state` rollouts.
 export function historyAtStride(g: Geometry, rows: number[][], strideOffset = 2) {
   const window = rows.slice(-24);
   if (window.length !== 24) throw new Error('Incomplete executed Joint window');
@@ -147,7 +158,7 @@ const jointNames = ['left', 'right'].flatMap((side) => [
 ]);
 export function checkProfile(spec: Workcell) {
   if (spec.physicsHz !== 600 || spec.joints.some((joint, i) => joint.name !== jointNames[i]))
-    throw new Error('Natura-1 requires the rokae-wuji canonical Joint order at 600 Hz');
+    throw new Error(`${brandLabel()} requires the rokae-wuji canonical Joint order at 600 Hz`);
 }
 function endpoint(first: number, second: number) {
   const slope = (3 * first - second) / 2;
@@ -254,7 +265,7 @@ export function entryPeriods(g: Geometry | undefined, start: number[], target: n
   }
   const periods = Math.ceil(required * 30);
   if (publicationTicks * (1 + periods) + settleConfirmTicks >= entryTimeoutTicks)
-    throw new Error('Natura-1 entry cannot finish motion and feedback stability confirmation within 5 s');
+    throw new Error(`${brandLabel()} entry cannot finish motion and feedback stability confirmation within 5 s`);
   return periods;
 }
 // The real planner moves the flanges along a Cartesian line through IK. This joint-space blend is that

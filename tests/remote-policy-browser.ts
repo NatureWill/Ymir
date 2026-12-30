@@ -3,13 +3,13 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inWorkbench } from '../src/host/browser';
 import { localManifest, root } from '../src/host/local';
-import { publicationTicks, replyTicks } from '../src/policy/natura-1/profile';
-import { readTrace } from '../src/policy/natura-1/recording';
-import { pack, unpack } from '../src/policy/natura-1/wire';
+import { publicationTicks, replyTicks } from '../src/policy/remote-policy/profile';
+import { readTrace } from '../src/policy/remote-policy/recording';
+import { pack, unpack } from '../src/policy/remote-policy/wire';
 import { base64, bytes64 } from '../src/sim/contract';
-import { compareRecording, readRecording } from '../src/sim/recording';
-import fixture from './fixtures/natura-1-joint.json';
-import push from '../examples/natura-1-push.json';
+import { compareRecording, readRecording, traceOf } from '../src/sim/recording';
+import fixture from './fixtures/remote-policy-joint.json';
+import push from '../examples/remote-policy-push.json';
 import dropTask from '../examples/drop.json';
 
 const assets = join(root, 'artifacts'),
@@ -190,15 +190,16 @@ try {
   assert.equal(evaluated.episodes[0].cleanup, 'session_ended');
   const spec = await localManifest(),
     native = await Bun.file(nativeFile).json(),
-    reference = await readRecording(native, spec, readTrace);
+    reference = await readRecording(native, spec, readTrace),
+    referenceTrace = traceOf(reference)!;
   assert.deepEqual(
     evaluated.episodes[0].requestMs,
-    reference.natura1!.blocks.map((block) => block.requestMs)
+    referenceTrace.blocks.map((block) => block.requestMs)
   );
-  for (const block of reference.natura1!.blocks) assert(block.requestMs! >= replyDelayMs[block.step] - 1);
+  for (const block of referenceTrace.blocks) assert(block.requestMs! >= replyDelayMs[block.step] - 1);
   assert.equal(sessions[0].messages[0].prompt, runPrompt);
   assert.equal(reference.spec.prompt, runPrompt);
-  assert.equal(reference.natura1!.prompt, runPrompt);
+  assert.equal(referenceTrace.prompt, runPrompt);
   assert.deepEqual(await Bun.file(file).json(), task);
   // Recordings of the back-to-back profile are refused rather than reinterpreted.
   assert.throws(
@@ -206,11 +207,11 @@ try {
       readRecording({ ...native, policy: { ...native.policy, profile: 'rokae-wuji-joint-pchip@0' } }, spec, readTrace),
     /\/policy/
   );
-  assert.equal(reference.natura1!.sessionId, id.toString());
+  assert.equal(referenceTrace.sessionId, id.toString());
   assert.equal(reference.format, 'ymir-episode@1');
   assert.equal(reference.spec.horizonTicks, horizon);
   // Hold for the reply, plan for one period, move, settle; then the block, the wait and the next block.
-  const { entry, blocks } = reference.natura1!;
+  const { entry, blocks } = referenceTrace;
   assert.equal(entry!.startTick, replyTicks);
   assert.equal(blocks[0].startTick, replyTicks + publicationTicks * (1 + entry!.submitted.length));
   assert.equal(blocks[1].startTick, blocks[0].endTick + replyTicks);
@@ -220,7 +221,7 @@ try {
     blocks.flatMap((b) => b.frames.map((f) => f.tick)),
     exposureTicks
   );
-  for (const [step, block] of reference.natura1!.blocks.entries()) {
+  for (const [step, block] of referenceTrace.blocks.entries()) {
     const received = sessions[0].messages[step];
     assert.deepEqual(
       block.frames.map((f) => f.jpeg),
@@ -259,7 +260,7 @@ try {
         id: 'call_drop',
         type: 'function',
         function: {
-          name: 'run_natura1_subtask',
+          name: 'run_policy_subtask',
           arguments: JSON.stringify({
             reason: 'The block is falling.',
             instruction: 'Wait for the blue block to land.',
@@ -338,7 +339,7 @@ try {
     });
     page.on('pageerror', (e) => errors.push(e.message));
     // The workbench opens with the station's model policy, and offers no teacher beside it.
-    await page.locator('#natura-1-settings').waitFor();
+    await page.locator('#remote-policy-settings').waitFor();
     assert.deepEqual(
       await page.locator('#policy button').evaluateAll((o) => o.map((x) => (x as HTMLElement).dataset.value)),
       ['natura-1']
@@ -379,7 +380,7 @@ try {
     );
     const editor = page.getByRole('textbox', { name: 'Task prompt' });
     assert.equal(await editor.inputValue(), task.prompt);
-    const latency = page.locator('#natura-1-latency'),
+    const latency = page.locator('#remote-policy-latency'),
       chart = page.locator('#latency-chart');
     const points = () => chart.locator('polyline').getAttribute('points');
     assert.equal(await latency.innerText(), '—');
@@ -402,7 +403,7 @@ try {
     await model.selectOption('fixture');
     await page.locator('#step').click();
     await page.waitForFunction(
-      () => document.getElementById('natura-1-status')!.textContent === 'Waiting for action'
+      () => document.getElementById('remote-policy-status')!.textContent === 'Waiting for action'
     );
     assert.equal(await latency.innerText(), '—');
     releaseStep.resolve();
@@ -440,24 +441,25 @@ try {
     const saved = page.waitForEvent('download');
     await page.locator('#export').click();
     await (await saved).saveAs(downloads);
-    const browser = await readRecording(await Bun.file(downloads).json(), spec, readTrace);
-    const times = browser.natura1!.blocks.map((block) => block.requestMs!);
+    const browser = await readRecording(await Bun.file(downloads).json(), spec, readTrace),
+      browserTrace = traceOf(browser)!;
+    const times = browserTrace.blocks.map((block) => block.requestMs!);
     assert.equal(await latency.innerText(), Math.round(times.at(-1)!) + ' ms');
     const plotted = (await points())!.split(' ').map((pair) => pair.split(',').map(Number));
     assert.equal(plotted.length, times.length);
     assert(plotted[1][0] > plotted[0][0]);
     assert.equal(Math.sign(plotted[1][1] - plotted[0][1]), Math.sign(times[0] - times[1]));
-    for (const block of browser.natura1!.blocks) assert(block.requestMs! >= replyDelayMs[block.step] - 1);
+    for (const block of browserTrace.blocks) assert(block.requestMs! >= replyDelayMs[block.step] - 1);
     assert.equal(browser.spec.prompt, runPrompt);
-    assert.equal(browser.natura1!.prompt, runPrompt);
+    assert.equal(browserTrace.prompt, runPrompt);
     const comparison = compareRecording(reference, browser);
     assert(comparison.matches, JSON.stringify(comparison));
     const wire = sessions.at(-1)!;
     assert.equal(wire.messages[0].prompt, runPrompt);
     assert.equal(wire.messages.length, 2);
-    for (const [step, block] of browser.natura1!.blocks.entries()) {
-      assert.deepEqual(block.frames, reference.natura1!.blocks[step].frames);
-      assert.equal(block.historyAction, reference.natura1!.blocks[step].historyAction);
+    for (const [step, block] of browserTrace.blocks.entries()) {
+      assert.deepEqual(block.frames, referenceTrace.blocks[step].frames);
+      assert.equal(block.historyAction, referenceTrace.blocks[step].historyAction);
       assert.deepEqual(
         block.frames.map((f) => f.jpeg),
         (wire.messages[step].frames as Uint8Array[][])[0].map(base64)
@@ -478,13 +480,13 @@ try {
     assert.equal(await page.locator('#record-model').innerText(), 'fixture');
     await page.evaluate((n) => window.ymir!.step(n), horizon);
     assert((await page.evaluate(() => window.ymir!.state().comparison))?.matches);
-    assert.deepEqual((await page.evaluate(() => window.ymir!.recording())).natura1, reference.natura1);
+    assert.deepEqual(traceOf(await page.evaluate(() => window.ymir!.recording())), referenceTrace);
     await page.locator('#reset').click();
     await page.waitForFunction(() => window.ymir!.state().sample.tick === 0);
     await page.locator('#eval-mode').click();
     await page.locator('#eval-tools').waitFor();
     assert.equal(await page.evaluate(() => window.ymir!.state().sample.tick), horizon);
-    assert.deepEqual((await page.evaluate(() => window.ymir!.recording())).natura1, browser.natura1);
+    assert.deepEqual(traceOf(await page.evaluate(() => window.ymir!.recording())), browserTrace);
     assert.equal(await editor.inputValue(), nextPrompt);
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('ymir-tasks')!));
     assert.deepEqual(stored, [task]);
@@ -495,7 +497,7 @@ try {
     assert.equal(requests.length, 3);
     await drop(earlyTask);
     await page.waitForFunction((id) => window.ymir!.state().result.task === id, earlyTask.id);
-    await page.locator('#natura-1-settings').waitFor();
+    await page.locator('#remote-policy-settings').waitFor();
     await model.selectOption('fixture');
     await page.locator('#play').click();
     await page.waitForFunction(() => !(document.querySelector('#export') as HTMLButtonElement).disabled);
@@ -507,7 +509,7 @@ try {
     await (await exported).saveAs(earlyWebPath);
     const earlyWeb = readRecording(await Bun.file(earlyWebPath).json(), spec, readTrace);
     assert.equal(earlyWeb.spec.horizonTicks, early.tick);
-    assert(earlyWeb.natura1!.sessionEnded);
+    assert(traceOf(earlyWeb)!.sessionEnded);
     await drop(earlyWeb);
     await page.locator('#replay-tools').waitFor();
     await page.evaluate(() => window.ymir!.step(600));

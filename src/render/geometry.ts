@@ -55,9 +55,10 @@ export interface Skin {
   // Four bones per vertex, each by its position in `bones`, and the weight of each. A vertex's weights sum to one.
   influences: Uint32Array<ArrayBuffer>;
   weights: Float32Array<ArrayBuffer>;
-  // As a shape states them.
+  // As a shape states them. A skin has texture coordinates, so its finish may also name a base colour texture.
   color: number[];
   finish?: Finish;
+  texture?: number;
   normalMap?: number;
 }
 export interface Geometry {

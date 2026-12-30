@@ -3,7 +3,7 @@ import { localManifest, localPhysics } from '../src/host/local';
 import type { Physics } from '../src/physics/mujoco';
 import { manipulationPolicy, policies, type Vec3, type Workcell } from '../src/sim/contract';
 import { compareRecording, readRecording } from '../src/sim/recording';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { openEpisode, replayEpisode } from '../src/task/open';
 import { resolveTask } from '../src/task/task';
 import { readIntent, readTeleopProgram, TeleopController, type ManipulationIntent } from '../src/task/teleop';

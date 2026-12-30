@@ -1,12 +1,14 @@
 import type loadMuJoCo from '@mujoco/mujoco';
-import config from '../../assets/workcell.json';
-import { readTrace } from '../policy/natura-1/recording';
+import { readTrace } from '../policy/remote-policy/recording';
+import { brandLabel } from '../policy/remote-policy/registry';
 import {
   canonical,
   checkCommands,
   checkedHorizon,
+  defaultStation,
   humanTeacherPolicy,
   isObject,
+  isRemotePolicy,
   manipulationPolicy,
   policies,
   readInstallation,
@@ -17,6 +19,7 @@ import {
   withLibraries,
   sha256,
   stationPolicy,
+  type Installation,
   type Workcell,
 } from '../sim/contract';
 // The example tasks register their teachers.
@@ -25,7 +28,7 @@ import { Episode } from '../sim/episode';
 import { Playback } from '../sim/playback';
 import { chooseGloveGrip, type GloveGrip } from '../physics/glove-grip';
 import { Physics } from '../physics/mujoco';
-import { compareRecording, readRecording, type Recording } from '../sim/recording';
+import { compareRecording, readRecording, traceOf, type Recording } from '../sim/recording';
 import { primaryObject } from '../sim/rules';
 import { resolveScene, tableOf } from '../sim/scene';
 import { openEpisode, replayEpisode } from '../task/open';
@@ -45,7 +48,8 @@ import {
 import type { Frame, Geometry, Reply, Request, SceneGeometry, Session, WorkspaceMode } from './protocol';
 
 const host = self as unknown as DedicatedWorkerGlobalScope;
-const installation = readInstallation(config);
+// The installation of the workcell profile the build was made for, which the worker reads as it starts.
+let installation: Installation;
 // The libraries a program adds after the installation's, which the build that made this bundle read from
 // YMIR_LIBRARIES as the host does.
 const added = (process.env.YMIR_LIBRARIES ?? '').split(':').filter(Boolean);
@@ -133,7 +137,7 @@ function reset(session: Session, source?: Recording, targetMode?: WorkspaceMode)
     : source
       ? replayEpisode(world, source)
       : openEpisode(world, session.task, session.seed, {
-          policy: policy.id === 'teacher' || policy.id === 'natura-1' || policy.id === 'teleop' ? policy : undefined,
+          policy: policy.id === 'teacher' || policy.id === 'teleop' || isRemotePolicy(policy) ? policy : undefined,
           actions: commands && { format: 'ymir-actions@1', kind: 'joint', commands },
           horizonTicks: session.horizonTicks,
           unlimited: session.unlimited,
@@ -287,10 +291,11 @@ function download(paths: string[]) {
 }
 async function handle(id: number, req: Request) {
   if (req.type === 'init') {
-    gloveGrip = chooseGloveGrip(req.gloveGrip);
-    const [registry, libraries] = await Promise.all(
-      ['stations', 'libraries'].map(async (name) => (await fetchFile(`./workcell/${name}.json`)).json())
+    const [registry, libraries, profile] = await Promise.all(
+      ['stations', 'libraries', 'installation'].map(async (name) => (await fetchFile(`./workcell/${name}.json`)).json())
     );
+    installation = readInstallation(profile);
+    gloveGrip = chooseGloveGrip(req.gloveGrip, [], installation.defaultGloveGrip);
     // Every prepared station with the installation's library and the added ones, so a recording of another station
     // replays without another request.
     installed = {};
@@ -304,7 +309,7 @@ async function handle(id: number, req: Request) {
       )
         installed[name] = withLibraries(manifest, names.map((id) => libraries[id])) as Workcell;
     }
-    const station = req.station ?? 'nominal';
+    const station = req.station ?? defaultStation(installation);
     readStationManifest(registry, station, installation, libraries, added);
     const spec = readWorkcell(installed[station], installation);
     const path = new URL('./mujoco.js', host.location.href).href;
@@ -359,7 +364,7 @@ async function handle(id: number, req: Request) {
     if (actions) checkCommands(actions, horizonTicks, spec);
     const policy =
       replay?.policy ??
-      (req.policy === 'natura-1'
+      (req.policy === 'remote-policy'
         ? stationPolicy(spec)
         : req.policy === 'teacher'
           ? req.teacherStyle === 'human'
@@ -388,6 +393,7 @@ async function handle(id: number, req: Request) {
     }
     // Each object's catalog asset, once however many instances of it the scene places.
     await (replay ? replayWorld! : liveWorld).ensureObjects(task.scene.objects);
+    const trace = replay && traceOf(replay);
     show(
       id,
       reset(
@@ -403,10 +409,10 @@ async function handle(id: number, req: Request) {
           ...(goal && { goal }),
           ...(actions?.length && { actions }),
           physics: replay?.physics,
-          model: replay?.natura1?.model,
-          marks: replay?.natura1 && [
-            ...(replay.natura1.entry ? [replay.natura1.entry.startTick] : []),
-            ...replay.natura1.blocks.map((block) => block.startTick),
+          model: trace?.model,
+          marks: trace && [
+            ...(trace.entry ? [trace.entry.startTick] : []),
+            ...trace.blocks.map((block) => block.startTick),
           ],
         },
         replay,
@@ -483,8 +489,8 @@ async function handle(id: number, req: Request) {
     const recording =
       episode instanceof Episode
         ? episode.unlimited || req.partial || req.asActions
-          ? episode.snapshot(req.natura1, Boolean(req.asActions))
-          : episode.recording(req.natura1)
+          ? episode.snapshot(req.trace, Boolean(req.asActions))
+          : episode.recording(req.trace)
         : episode.recording();
     send(id, { type: 'record', recording });
     return;
@@ -503,7 +509,7 @@ async function handle(id: number, req: Request) {
     episode.advance(req.ticks);
   }
   if (req.type === 'play' && !timer && !episode.done) {
-    if (session.policy.id === 'natura-1' && !source) throw new Error('Natura-1 controls the Episode clock');
+    if (isRemotePolicy(session.policy) && !source) throw new Error(`${brandLabel()} controls the Episode clock`);
     const start = performance.now(),
       initial = episode.tick,
       slot = active;

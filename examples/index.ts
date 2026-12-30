@@ -5,7 +5,7 @@ import { stackTeacher } from '../src/task/teachers/stack-teacher';
 import { pushTeacher, settleTeacher } from '../src/task/teachers/teacher';
 import drop from './drop.json';
 import push from './push.json';
-import natura1Push from './natura-1-push.json';
+import remotePolicyPush from './remote-policy-push.json';
 import stack from './stack.json';
 import stackThree from './stack-three.json';
 import stackOrdered from './stack-ordered.json';
@@ -22,7 +22,7 @@ export const examples: {
 }[] = [
   { path: 'examples/drop.json', task: drop, teacher: settleTeacher },
   { path: 'examples/push.json', task: push, teacher: pushTeacher },
-  { path: 'examples/natura-1-push.json', task: natura1Push, teacher: pushTeacher },
+  { path: 'examples/remote-policy-push.json', task: remotePolicyPush, teacher: pushTeacher },
   { path: 'examples/stack.json', task: stack, title: 'stack', teacher: stackTeacher },
   { path: 'examples/stack-three.json', task: stackThree, title: 'stackThree', teacher: stackTeacher },
   { path: 'examples/stack-ordered.json', task: stackOrdered, title: 'stackOrdered', teacher: stackTeacher },

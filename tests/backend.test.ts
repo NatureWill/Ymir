@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { groundOf, localManifest, localPhysics } from '../src/host/local';
 import { openDynamics } from '../src/host/sidecar';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import { policies, type Workcell } from '../src/sim/contract';
 import { openEpisode, replayEpisode } from '../src/task/open';
 import { resolveTask, seedsOf } from '../src/task/task';

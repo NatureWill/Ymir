@@ -1,15 +1,17 @@
 import type { ServerWebSocket } from 'bun';
 import { resolve, sep } from 'node:path';
 import { skillUrl } from '../agent/skill';
-import { modelRoute } from '../policy/natura-1/wire';
+import { remotePolicyRoutePrefixes } from '../policy/remote-policy/registry';
+import { modelRoute } from '../policy/remote-policy/wire';
 import { createAgentHost, type AgentWsData } from './agent-host';
 import { build, dist } from './build';
+import { serverRoutes, type ExtraRoutes } from './cli-registry';
 import { GatewayError, listModels, relay, type Peer, type RelayConfig } from './gateway';
 import { handleVlmRoute, resolveServerVlmConfig, type ServerVlmConfig } from './vlm';
 
-export type ExtraRoutes = (request: Request, url: URL) => Promise<Response | undefined>;
+export type { ExtraRoutes };
 
-type ServeWsData = ({ kind: 'natura-1' } & Peer) | AgentWsData;
+type ServeWsData = ({ kind: 'remote-policy' } & Peer) | AgentWsData;
 
 export function serve(
   port: number,
@@ -32,15 +34,15 @@ export function serve(
       backpressureLimit: relay.backpressureLimit,
       closeOnBackpressureLimit: relay.closeOnBackpressureLimit,
       open(ws: ServerWebSocket<ServeWsData>) {
-        if (ws.data.kind === 'natura-1') return relay.open(ws as unknown as ServerWebSocket<Peer>);
+        if (ws.data.kind === 'remote-policy') return relay.open(ws as unknown as ServerWebSocket<Peer>);
         return agentHost.ws.open(ws as ServerWebSocket<AgentWsData>);
       },
       message(ws: ServerWebSocket<ServeWsData>, message: string | Buffer) {
-        if (ws.data.kind === 'natura-1') return relay.message(ws as unknown as ServerWebSocket<Peer>, message);
+        if (ws.data.kind === 'remote-policy') return relay.message(ws as unknown as ServerWebSocket<Peer>, message);
         return agentHost.ws.message(ws as ServerWebSocket<AgentWsData>, message);
       },
       close(ws: ServerWebSocket<ServeWsData>) {
-        if (ws.data.kind === 'natura-1') return relay.close(ws as unknown as ServerWebSocket<Peer>);
+        if (ws.data.kind === 'remote-policy') return relay.close(ws as unknown as ServerWebSocket<Peer>);
         return agentHost.ws.close(ws as ServerWebSocket<AgentWsData>);
       },
     },
@@ -51,8 +53,9 @@ export function serve(
       if (host !== local.host && host !== 'localhost' + local.host.slice(local.hostname.length))
         return new Response(null, { status: 403 });
       const url = new URL(request.url);
-      if (extra) {
-        const handled = await extra(request, url);
+      // The routes this server was given, then those a program registered for every server.
+      for (const routes of [extra, serverRoutes()]) {
+        const handled = await routes?.(request, url);
         if (handled) return handled;
       }
       if (mcp === 'workbench' && url.pathname === '/mcp') return agentHost.mcp.fetch(request);
@@ -102,12 +105,16 @@ export function serve(
           return Response.json({ error: msg }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
         }
       }
-      if (url.pathname === '/natura-1/config')
+      // The gateway routes, under the brand's prefix and under each of its aliases.
+      const gateway = remotePolicyRoutePrefixes()
+        .filter((prefix) => url.pathname.startsWith(prefix + '/'))
+        .map((prefix) => url.pathname.slice(prefix.length))[0];
+      if (gateway === '/config')
         return Response.json(
           { origin: config?.origin ?? null },
           { headers: { 'Cache-Control': 'no-store' } },
         );
-      if (url.pathname === '/natura-1/models') {
+      if (gateway === '/models') {
         if (!config) return new Response(null, { status: 404 });
         const headers = { 'Cache-Control': 'no-store' };
         try {
@@ -129,7 +136,7 @@ export function serve(
           request.method !== 'GET' ||
           !server.upgrade(request, {
             data: {
-              kind: 'natura-1',
+              kind: 'remote-policy',
               url: config.origin + url.pathname,
               key: config.key,
               abort: new AbortController(),

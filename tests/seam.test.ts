@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { installation, localManifest, localPhysics } from '../src/host/local';
 import { openDynamics } from '../src/host/sidecar';
-import { readTrace } from '../src/policy/natura-1/recording';
+import { readTrace } from '../src/policy/remote-policy/recording';
 import type { Dynamics } from '../src/physics/backend';
 import type { Physics } from '../src/physics/mujoco';
 import { readWorkcell, type ObjectSeam, type Vec3, type Workcell } from '../src/sim/contract';
@@ -55,7 +55,7 @@ test('the manifest carries a seam and a blade, and refuses ones that name nothin
   expect(seam).toEqual({ parts: ['lid', 'tongue'], line: ['head', 'tail'], cells: 24, reachM: 0.006, minLoadN: 0.5, toughnessJPerM: 1 });
   expect(blade).toEqual({ site: 'edge', radiusM: 0.012 });
   const read = (name: string, change: object) =>
-    readWorkcell({ ...spec, objects: spec.objects.map((o) => (o.name === name ? { ...o, ...change } : o)) }, installation);
+    readWorkcell({ ...spec, objects: spec.objects.map((o) => (o.name === name ? { ...o, ...change } : o)) }, installation());
   const glued = (change: Partial<Record<keyof ObjectSeam, unknown>>) => () => read('sealed_case', { seam: { ...seam, ...change } });
   expect(glued({})).not.toThrow();
   for (const change of [
@@ -137,7 +137,7 @@ test('neither a blunt tool, a blade under too little load nor one that rests on 
     light.close();
   }
   // Set 0.1 m back, the carriage meets its stop with the knife on the lid, 6 cm past the seam's middle, and stays:
-  // two newtons on a cell severed to a third.
+  // 2 N on a cell severed to a third.
   const { curve } = run([sealed, cutter(-0.1)], 2400);
   expect(curve[1800].slice(0, 17)).toEqual(severed.slice(0, 17));
   expect(curve[1800].slice(19)).toEqual(whole.slice(19));

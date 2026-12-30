@@ -1,12 +1,13 @@
-import { InputError, policies, stationPolicy, type Workcell } from '../../sim/contract';
-import type { Natura1Block, Natura1Trace } from '../../sim/recording';
-import type { Actuator, Geometry, Natura1Controller, Natura1Profile } from './controller';
+import { InputError, type Workcell } from '../../sim/contract';
+import type { RemotePolicyBlock, RemotePolicyTrace } from '../../sim/recording';
+import type { Actuator, Geometry, RemotePolicyController, ControllerProfile } from './controller';
 import { admit, blockState, historyAtStride, jointRows, pchipBlock, publicationTicks } from './profile';
+import { brandLabel, isJointPchip, tracePath } from './registry';
 
 // Zero-wait 24-row (0.8 s) C¹ PCHIP controller for T-Canvas 448×384 checkpoints on nominal-compatible
 // stations: hits all 8 admitted knots action[0..7] at rows[2::3] with no entry move or inter-block wait.
-class TCanvasPchip implements Natura1Controller {
-  readonly header: Partial<Natura1Trace>;
+class TCanvasPchip implements RemotePolicyController {
+  readonly header: Partial<RemotePolicyTrace>;
   readonly historyStrideOffset = 2;
   private at: number[];
   private prev?: number[];
@@ -24,12 +25,12 @@ class TCanvasPchip implements Natura1Controller {
   exposures(_step: number, start: number) {
     return [120, 240, 360, 480].map((offset) => start + offset);
   }
-  bootstrap(_anchor: Natura1Trace['anchor'], measured: number[]) {
-    if (!this.geometry) throw new Error('Missing Natura-1 training geometry');
+  bootstrap(_anchor: RemotePolicyTrace['anchor'], measured: number[]) {
+    if (!this.geometry) throw new Error(`Missing ${brandLabel()} training geometry`);
     return blockState(this.geometry, measured);
   }
   history(submitted: number[][], dense: number[][]) {
-    if (!this.geometry) throw new Error('Missing Natura-1 training geometry');
+    if (!this.geometry) throw new Error(`Missing ${brandLabel()} training geometry`);
     return historyAtStride(this.geometry, submitted.length === 24 ? submitted : dense, this.historyStrideOffset);
   }
   async coast(run: Actuator, until: number) {
@@ -42,24 +43,24 @@ class TCanvasPchip implements Natura1Controller {
     this.at = knots[knots.length - 1];
     return rows;
   }
-  async apply(run: Actuator, trace: Natura1Trace, action: number[][]) {
+  async apply(run: Actuator, trace: RemotePolicyTrace, action: number[][]) {
     const block = trace.blocks.at(-1)!;
     block.startTick = run.tick;
     const rows = this.follow(action);
     block.submitted = await run.submit(rows, run.tick + publicationTicks * rows.length, 0);
     return rows;
   }
-  replay(_block: Natura1Block, action: number[][], tick: number) {
+  replay(_block: RemotePolicyBlock, action: number[][], tick: number) {
     return { start: tick, rows: this.follow(action), offset: 0 };
   }
 }
 
-export const tcanvasPchip: Natura1Profile = {
+export const tcanvasPchip: ControllerProfile = {
   start: (spec, geometry, initialJoints) => new TCanvasPchip(spec, geometry, initialJoints),
   read(trace, spec) {
     const held = trace.heldCommand;
     if (
-      stationPolicy(spec) !== policies.natura1 ||
+      !isJointPchip(spec.station.controller) ||
       trace.profile !== undefined ||
       trace.sensor !== 'tcanvas_rgb' ||
       trace.entry !== undefined ||
@@ -67,7 +68,7 @@ export const tcanvasPchip: Natura1Profile = {
       held.length !== 54 ||
       !held.every(Number.isFinite)
     )
-      throw new InputError('/natura-1/profile', 'Invalid T-Canvas controller installation or initial state');
+      throw new InputError(tracePath('profile'), 'Invalid T-Canvas controller installation or initial state');
     return new TCanvasPchip(spec, undefined, held);
   },
 };
