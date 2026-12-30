@@ -50,7 +50,7 @@ export interface SeedPlan {
 // A task assembles what stands on its own: the robot, the scene, the instruction and the success rule. A resolved
 // task holds its scene whole, so it resolves again to itself wherever it is read.
 export interface Task {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   id: string;
   // The robot the task was assembled for: a workcell's id before its revision.
   robot: string;
