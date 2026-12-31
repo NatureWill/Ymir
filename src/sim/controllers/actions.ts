@@ -1,4 +1,4 @@
-import { brandLabel } from '../../policy/remote-policy/registry';
+import { brandLabel } from '../brand';
 import type { Command } from '../contract';
 import type { Measurement } from '../measurement';
 

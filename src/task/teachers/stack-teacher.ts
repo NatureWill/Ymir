@@ -17,7 +17,7 @@ import {
   type Axes,
   type Frame,
   type Move,
-} from './limb';
+} from '../../robot/limb';
 import {
   closureAt,
   clearanceM,
@@ -30,7 +30,7 @@ import {
   preshapeM,
   squeeze,
   synergy,
-} from './grip';
+} from '../../robot/grip';
 import {
   HumanDrive,
   humanDuration,

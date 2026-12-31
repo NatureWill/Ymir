@@ -1,8 +1,12 @@
 import type { Vec3 } from '../../sim/contract';
-import { closureAt, clearanceM, DIGITS, faces, gaps, grip, hold, preshapeM, squeeze } from './grip';
+import { closureAt, clearanceM, DIGITS, faces, gaps, grip, hold, preshapeM, squeeze } from '../../robot/grip';
 import { onset, openingS } from '../../ir/humanize';
-import { add, arc, axesOf, clamp, ease, length, Limb, mix, pullAt, scale, sub, type Frame, type Move } from './limb';
-import type { Script, Stage } from './script';
+import { inside, interior } from '../../ir/motion';
+import { add, arc, clamp, ease, length, Limb, mix, pullAt, sub, type Frame, type Move } from '../../robot/limb';
+import type { Script, Stage } from '../../ir/script';
+
+// Where a container's interior lies and whether an object is in it, which the IR's motion combinators state.
+export { inside, interior };
 
 // The steps a script takes an object with from above and sets it down: each is a part of a script that commands
 // one limb and ends on what the script measures, a movement's end, a touch or a time limit. Every value comes from
@@ -14,32 +18,6 @@ const depthM = 0.04,
   overM = depthM + 0.02,
   sweepM = 0.1;
 
-// The middle of a container's interior on its floor, and the height of its rim.
-export function interior(stage: Stage, container: string) {
-  const pose = stage.object(container).pose,
-    axes = axesOf(pose),
-    [low, high] = stage.context.entryOf(container).interiorM!;
-  const middle = add(
-    pose.slice(0, 3) as Vec3,
-    add(scale(axes[0], (low[0] + high[0]) / 2), scale(axes[1], (low[1] + high[1]) / 2))
-  );
-  return { floor: [middle[0], middle[1], pose[2] + low[2]] as Vec3, rim: pose[2] + high[2] };
-}
-// Whether an object's center lies in a container's interior, below its rim, and off the table.
-export function inside(stage: Stage, name: string, container: string) {
-  const pose = stage.object(container).pose,
-    axes = axesOf(pose),
-    object = stage.object(name),
-    offset = sub(object.pose.slice(0, 3) as Vec3, pose.slice(0, 3) as Vec3),
-    [low, high] = stage.context.entryOf(container).interiorM!;
-  return (
-    !object.table &&
-    [0, 1, 2].every((k) => {
-      const along = offset[0] * axes[k][0] + offset[1] * axes[k][1] + offset[2] * axes[k][2];
-      return along > low[k] && along < high[k];
-    })
-  );
-}
 // Where a carried object's bottom stands when the hand lets it go into a container, and the height its bottom
 // clears on the way. The hand stays out of the container: over a deep one the bottom stands above the rim, since
 // the forearm of a hand that reaches across would come down onto the near wall, and over a shallow one just below

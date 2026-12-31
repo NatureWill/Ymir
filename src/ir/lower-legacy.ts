@@ -1,4 +1,4 @@
-import type { ManipulationIntent, TeleopSide, TeleopTargetSide } from '../task/manipulation/action';
+import type { ManipulationIntent, TeleopSide, TeleopTargetSide } from './intent';
 import type {
   AnchorRef,
   ArmObjective,

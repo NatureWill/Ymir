@@ -3,7 +3,7 @@ import { Vector3 } from 'three/src/math/Vector3.js';
 import { InputError, type Command, type Vec3 } from '../../sim/contract';
 import type { FingertipState, Measurement } from '../../sim/measurement';
 import { HumanDrive, humanProfile } from '../../ir/humanize';
-import { Limb } from './limb';
+import { Limb } from '../../robot/limb';
 import type { ActionSource, TeacherContext } from './source';
 
 import type { TeacherPhase } from '../../sim/controllers/actions';

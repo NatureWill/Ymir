@@ -1,4 +1,6 @@
-import { isRemotePolicyId, remotePolicyBrand, remotePolicyProfile } from '../policy/remote-policy/registry';
+import { isRemotePolicyId, remotePolicyBrand, remotePolicyProfileEntry, type RemotePolicy } from './brand';
+
+export type { RemotePolicy };
 
 // The profiles of what can control a robot. A recording names one, and a replay drives its targets under it.
 export const policies = {
@@ -21,12 +23,6 @@ export type TeacherStyle = (typeof teacherStyles)[number];
 // The teacher in the human style. The profile names the style, so a recording tells the two apart, and the baseline
 // teacher keeps the profile its recordings already carry.
 export const humanTeacherPolicy = { ...policies.teacher, style: 'human' } as const;
-// The remote policy under one controller profile: the id of the brand in effect, and the profile a station names.
-export interface RemotePolicy {
-  id: string;
-  version: number;
-  profile: string;
-}
 export type PolicyProfile = (typeof policies)[PolicyName] | typeof humanTeacherPolicy | TeleopPolicy | RemotePolicy;
 // Whether a policy profile is the remote policy's.
 export function isRemotePolicy(policy: { id: string } | undefined): policy is RemotePolicy {
@@ -35,7 +31,7 @@ export function isRemotePolicy(policy: { id: string } | undefined): policy is Re
 // The remote policy of a station, which names its controller profile. A station without one has no remote policy.
 export function stationPolicy(spec: Pick<Workcell, 'station'>): RemotePolicy {
   const { id, controller } = spec.station;
-  const profile = controller === undefined ? undefined : remotePolicyProfile(controller);
+  const profile = controller === undefined ? undefined : remotePolicyProfileEntry(controller);
   if (!profile) throw new InputError('/policy', `Station ${id} has no ${remotePolicyBrand().label} controller`);
   return profile.policy;
 }
@@ -49,7 +45,7 @@ export function readPolicy(value: unknown): PolicyProfile {
     isObject(value) &&
     isRemotePolicyId(value.id) &&
     typeof value.profile === 'string' &&
-    canonical(value) === canonical({ ...remotePolicyProfile(value.profile)?.policy, id: value.id })
+    canonical(value) === canonical({ ...remotePolicyProfileEntry(value.profile)?.policy, id: value.id })
   )
     return { id: value.id, version: value.version as number, profile: value.profile };
   throw new InputError('/policy', 'Unsupported recorded policy profile');
@@ -115,7 +111,7 @@ function validStation(s: unknown): s is Omit<Station, 'id'> {
     typeof s.mountHeightM === 'number' &&
     Number.isFinite(s.mountHeightM) &&
     s.mountHeightM >= 0 &&
-    (s.controller === undefined || (typeof s.controller === 'string' && remotePolicyProfile(s.controller) !== undefined)) &&
+    (s.controller === undefined || (typeof s.controller === 'string' && remotePolicyProfileEntry(s.controller) !== undefined)) &&
     (s.machineId === undefined || (typeof s.machineId === 'string' && s.machineId.length > 0))
   );
 }

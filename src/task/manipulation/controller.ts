@@ -3,16 +3,16 @@ import { type Measurement } from '../../sim/measurement';
 import { type Physics } from '../../physics/mujoco';
 import { compileIR, type CompiledProgram } from '../../ir/compiler';
 import type { ExecutionReceipt, ManipulationIR } from '../../ir/schema';
-import { DIGITS } from '../teachers/grip';
-import { Limb, add, arc, clamp, dot, ease, length, mix, scale, sub, type Axes, type Frame } from '../teachers/limb';
+import { DIGITS } from '../../robot/grip';
+import { Limb, add, arc, clamp, dot, ease, length, mix, scale, sub, type Axes, type Frame } from '../../robot/limb';
 import { digits, readIntent, stopReasons, type ManipulationIntent, type MotionFrame, type TeleopSide, type TeleopTargetSide, type TeleopAction, type TeleopHandState, type TeleopState } from './action';
 import { Operation, terminal, type OperationStatus } from './operations';
 import { advancePath, DEG, PROFILE_PARAMS, wrapYaw, axesAngleRad, stepAxes } from './motion';
-import { TeleopLimb, MAX_SYNERGY, updateFingers } from './hand';
-import { Kinematics } from './kinematics';
+import { TeleopLimb, MAX_SYNERGY, updateFingers } from '../../ir/hand';
+import { Kinematics } from '../../ir/kinematics';
 import { describeAxisDelta, sampleContacts, updateContacts } from './feedback';
 import { isExecutionTerminal, ProgramExecution, type KernelHost, type PolicyIntrinsicFactory } from './kernel';
-import { apertureToClosure, closureToApertureM } from './posture';
+import { apertureToClosure, closureToApertureM } from '../../ir/posture';
 
 const REACH_TOLERANCE_M = 0.018;
 

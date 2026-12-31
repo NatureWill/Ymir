@@ -11,7 +11,7 @@ import {
   type Vec3,
 } from './contract';
 import { AppendedActions, type ActionSource } from './controllers/actions';
-import { brandLabel } from '../policy/remote-policy/registry';
+import { brandLabel } from './brand';
 import type { Dynamics } from '../physics/backend';
 import { checkGripEngine, type GloveGrip } from '../physics/glove-grip';
 import type { Physics } from '../physics/mujoco';

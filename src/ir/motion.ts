@@ -30,7 +30,7 @@ import {
   type Axes,
   type Frame,
   type Move,
-} from '../task/teachers/limb';
+} from '../robot/limb';
 import {
   clearanceM,
   closureAt,
@@ -45,12 +45,11 @@ import {
   preshapeM,
   squeeze,
   synergy,
-} from '../task/teachers/grip';
-import { wuji } from '../task/teachers/hands';
-import { inside, interior } from '../task/teachers/steps';
-import { scripted, type Script, type Stage } from '../task/teachers/script';
-import type { ActionSource, TeacherContext } from '../task/teachers/source';
-import type { TeacherPhase } from '../task/teachers/teacher';
+} from '../robot/grip';
+import { wuji } from '../robot/hands';
+import { scripted, type Script, type Stage } from './script';
+import type { TeacherContext } from './context';
+import type { ActionSource, TeacherPhase } from '../sim/controllers/actions';
 
 // Unified deterministic silky IR runtime and motion combinators shared by teacher policies
 // and physical skills. Every operation uses sums, products, quotients, and square roots
@@ -83,8 +82,6 @@ export {
   grip,
   hold,
   hoverM,
-  inside,
-  interior,
   lean,
   pinch,
   preshapeM,
@@ -93,6 +90,32 @@ export {
   wuji,
 };
 
+// The middle of a container's interior on its floor, and the height of its rim.
+export function interior(stage: Stage, container: string) {
+  const pose = stage.object(container).pose,
+    axes = axesOf(pose),
+    [low, high] = stage.context.entryOf(container).interiorM!;
+  const middle = add(
+    pose.slice(0, 3) as Vec3,
+    add(scale(axes[0], (low[0] + high[0]) / 2), scale(axes[1], (low[1] + high[1]) / 2))
+  );
+  return { floor: [middle[0], middle[1], pose[2] + low[2]] as Vec3, rim: pose[2] + high[2] };
+}
+// Whether an object's center lies in a container's interior, below its rim, and off the table.
+export function inside(stage: Stage, name: string, container: string) {
+  const pose = stage.object(container).pose,
+    axes = axesOf(pose),
+    object = stage.object(name),
+    offset = sub(object.pose.slice(0, 3) as Vec3, pose.slice(0, 3) as Vec3),
+    [low, high] = stage.context.entryOf(container).interiorM!;
+  return (
+    !object.table &&
+    [0, 1, 2].every((k) => {
+      const along = offset[0] * axes[k][0] + offset[1] * axes[k][1] + offset[2] * axes[k][2];
+      return along > low[k] && along < high[k];
+    })
+  );
+}
 // Deterministic cosine and sine via 30-term Taylor series (bit-identical across Bun & browser).
 export function cosSin(angleRad: number): [number, number] {
   let c = 0;

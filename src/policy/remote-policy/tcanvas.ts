@@ -1,8 +1,8 @@
 import { InputError, type Workcell } from '../../sim/contract';
 import type { RemotePolicyBlock, RemotePolicyTrace } from '../../sim/recording';
-import type { Actuator, Geometry, RemotePolicyController, ControllerProfile } from './controller';
+import { brandLabel, isJointPchip, tracePath } from '../../sim/brand';
+import type { Actuator, Geometry, RemotePolicyController, ControllerProfile } from './types';
 import { admit, blockState, historyAtStride, jointRows, pchipBlock, publicationTicks } from './profile';
-import { brandLabel, isJointPchip, tracePath } from './registry';
 
 // Zero-wait 24-row (0.8 s) C¹ PCHIP controller for T-Canvas 448×384 checkpoints on nominal-compatible
 // stations: hits all 8 admitted knots action[0..7] at rows[2::3] with no entry move or inter-block wait.

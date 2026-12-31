@@ -1,7 +1,7 @@
 import type { Physics } from '../physics/mujoco';
 import type { ActionSource } from '../sim/controllers/actions';
 import type { Measurement } from '../sim/measurement';
-import { planFingers } from './manipulation/hand';
+import { planFingers } from '../ir/hand';
 import { posePath } from './manipulation/motion';
 import { readIntent, type TeleopAction, type TeleopProgram } from './manipulation/action';
 import { ManipulationController } from './manipulation/controller';

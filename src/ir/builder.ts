@@ -1,5 +1,5 @@
 import type { Vec3 } from '../sim/contract';
-import type { Digit, GripForce, GripMode, SpeedProfile, TeleopSide } from '../task/manipulation/action';
+import type { Digit, GripForce, GripMode, SpeedProfile, TeleopSide } from './intent';
 import type {
   AnchorRef,
   ArmObjective,

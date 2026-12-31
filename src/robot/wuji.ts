@@ -1,5 +1,5 @@
 import type { Joint, Workcell } from '../sim/contract';
-import type { Engine, Executor } from './executors';
+import type { Engine, Executor } from './executor';
 
 type Profile = Workcell['handTracker'];
 type Axis = { q: number; v: number; a: number };
