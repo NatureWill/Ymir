@@ -29,12 +29,21 @@ export function testFiles() {
   return readdirSync('tests').filter((file) => file.endsWith('.test.ts')).sort().map((file) => './tests/' + file);
 }
 
+const browserUnitFiles = new Set(['./tests/agent-mcp.test.ts', './tests/teleop-daemon.test.ts']);
+
 export async function runTests(files = testFiles(), python = true) {
   await prepareFixtures('unit');
+  // On CPU-only CI runners, software WebGL (SwiftShader) starves when headless Chrome unit tests
+  // share all cores with dozens of parallel physics files. Run them sequentially after the CPU batch.
+  const serial = Bun.env.CI ? files.filter((file) => browserUnitFiles.has(file)) : [];
+  const parallel = serial.length ? files.filter((file) => !browserUnitFiles.has(file)) : files;
   await runSuites({
-    ...(files.length && { Bun: [process.execPath, 'test', '--parallel', '--timeout', '30000', ...files] }),
+    ...(parallel.length && { Bun: [process.execPath, 'test', '--parallel', '--timeout', '30000', ...parallel] }),
     ...(python && { Python: ['uv', 'run', '--locked', 'python', '-m', 'unittest', 'discover', '-s', 'tests', '-p', '*_test.py'] }),
   });
+  for (const file of serial) {
+    await runSuites({ [file]: [process.execPath, 'test', '--timeout', '30000', file] });
+  }
 }
 
 if (import.meta.main) await runTests();
