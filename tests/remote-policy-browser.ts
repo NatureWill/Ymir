@@ -531,3 +531,4 @@ try {
   await gateway.stop(true);
   await rm(tls, { recursive: true, force: true });
 }
+if (Bun.env.YMIR_KEEP_ARTIFACTS !== '1') await rm(out, { recursive: true, force: true });

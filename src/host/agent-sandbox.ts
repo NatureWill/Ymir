@@ -375,6 +375,11 @@ export function createSandboxSession(opts: SandboxLaunchOptions): SandboxSession
       '--tmpfs',
       '/tmp',
     ];
+    // If bun lives under host $HOME (e.g. ~/.bun/bin on CI), re-expose it read-only after masking $HOME.
+    if (bunBin.startsWith(realHome + '/')) {
+      const bunRoot = bunBin.startsWith(join(realHome, '.bun') + '/') ? join(realHome, '.bun') : bunDir;
+      args.push('--ro-bind', bunRoot, bunRoot);
+    }
     for (const r of repoRoots) {
       args.push('--ro-bind', r, r);
     }

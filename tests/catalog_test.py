@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import physics_sidecar  # noqa: E402
 import prepare_workcell  # noqa: E402
+import prepare_assets  # noqa: E402
 
 CONTENT = b"pinned mesh"
 FILE = {
@@ -1114,6 +1115,38 @@ class MeshFiles(unittest.TestCase):
             headers["Authorization"],
             r"^OSS4-HMAC-SHA256 Credential=test-ak/20261226/cn-beijing/oss/aliyun_v4_request,AdditionalHeaders=host,Signature=[0-9a-f]{64}$",
         )
+
+    def test_batched_libraries_skip_unchanged_inputs_and_restore_missing_objects(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            first, second = root / "first", root / "second"
+            block = (prepare_workcell.CATALOG / "blue_block.json").read_text()
+            for directory in [first, second]:
+                directory.mkdir()
+                (directory / f"{directory.name}.json").write_text(block)
+            args = [
+                "prepare_assets.py", "--output", str(root), "--object-cache", str(root / "cache"),
+                "--batch", f"{first}:first", "--batch", f"{second}:second",
+            ]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch("builtins.print"),
+                mock.patch.object(prepare_workcell, "publish_library", wraps=prepare_workcell.publish_library) as publish,
+            ):
+                prepare_assets.main()
+                self.assertEqual(publish.call_count, 2)
+                publish.reset_mock()
+                prepare_assets.main()
+                publish.assert_not_called()
+                (first / "first.json").write_text(json.dumps({**json.loads(block), "massKg": 0.75}))
+                prepare_assets.main()
+                self.assertEqual([call.args[1] for call in publish.call_args_list], ["first"])
+                index = json.loads((root / "libraries.json").read_text())
+                part = root / index["second"]["packageSha256"] / "objects/second.bin"
+                part.unlink()
+                prepare_assets.main()
+                self.assertTrue(part.is_file())
+                self.assertEqual([call.args[1] for call in publish.call_args_list], ["first", "second"])
 
     def test_selective_catalog_and_prepare_assets_only_task_merge(self):
         import subprocess, sys

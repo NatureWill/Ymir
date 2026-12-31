@@ -3519,6 +3519,13 @@ def publish_library(output, library, catalog, cache):
         address = output / manifest["packageSha256"]
         if not address.exists():
             pack.rename(address)
+        else:
+            # Restore missing payloads in a partially removed package without replacing files in use.
+            for source in pack.rglob("*"):
+                target = address / source.relative_to(pack)
+                if source.is_file() and not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    source.rename(target)
 
         def publish_json(path, value):
             path.parent.mkdir(parents=True, exist_ok=True)

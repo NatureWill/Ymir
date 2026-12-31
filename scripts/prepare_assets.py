@@ -8,6 +8,7 @@ stations' own through YMIR_LIBRARIES. The library joins the prepared packages: a
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -18,10 +19,18 @@ import prepare_workcell as build  # noqa: E402
 LIBRARY = "objects"
 
 
+def batch_library(value):
+    directory, separator, library = value.rpartition(":")
+    if not directory or not separator or not library:
+        raise argparse.ArgumentTypeError("Expected DIRECTORY:ID")
+    return Path(directory), library
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--assets", type=Path, default=build.CATALOG, help="The directory of object files")
-    parser.add_argument("--id", default=LIBRARY, help="The library's name, which YMIR_LIBRARIES lists")
+    parser.add_argument("--assets", type=Path, help="The directory of object files")
+    parser.add_argument("--id", help="The library's name, which YMIR_LIBRARIES lists")
+    parser.add_argument("--batch", action="append", type=batch_library, help="Prepare DIRECTORY:ID (repeatable)")
     parser.add_argument("--output", type=Path, default=build.ROOT / "artifacts/workcell")
     parser.add_argument(
         "--object-cache",
@@ -48,11 +57,20 @@ def main():
         help="With --only or --task, keep objects already present in libraries.json for this library",
     )
     args = parser.parse_args()
-    if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", args.id):
-        parser.error("Name the library in lower-case letters, digits and hyphens")
-    if not args.assets.is_dir():
-        parser.error(f"Missing the object files at {args.assets}")
-    assets_dir = args.assets.resolve()
+    libraries = args.batch or []
+    if not libraries or args.assets is not None or args.id is not None:
+        libraries.insert(0, (args.assets or build.CATALOG, LIBRARY if args.id is None else args.id))
+    for directory, library in libraries:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", library):
+            parser.error("Name the library in lower-case letters, digits and hyphens")
+        if not directory.is_dir():
+            parser.error(f"Missing the object files at {directory}")
+    version = build.compiler_version()
+    for directory, library in libraries:
+        prepare(parser, args, directory.resolve(), library, version)
+
+
+def prepare(parser, args, assets_dir, library, version):
     output_dir = args.output.resolve()
     only = None
     if args.only or args.task:
@@ -72,7 +90,7 @@ def main():
         if args.merge:
             index = output_dir / "libraries.json"
             if index.is_file():
-                existing = json.loads(index.read_text()).get(args.id, {})
+                existing = json.loads(index.read_text()).get(library, {})
                 for obj in existing.get("objects", []):
                     if isinstance(obj, dict) and obj.get("name") in available:
                         selected.add(obj["name"])
@@ -80,7 +98,15 @@ def main():
             parser.error("No catalog objects matched --only / --task in " + str(assets_dir))
         only = sorted(selected)
     catalog = build.read_catalog(assets_dir, only=only)
-    manifest = build.publish_library(output_dir, args.id, catalog, args.object_cache.resolve())
+    # A selected or merged catalog is current only for this exact set of inputs and compiler.
+    key = build.compiled_key(catalog, version)
+    stamp = output_dir / ".prepared" / library
+    index = output_dir / "libraries.json"
+    manifest = json.loads(index.read_text()).get(library) if index.is_file() else None
+    if os.environ.get("YMIR_OBJECT_CACHE_DISABLE") == "1" or not current(output_dir, manifest, stamp, key):
+        manifest = build.publish_library(output_dir, library, catalog, args.object_cache.resolve())
+        stamp.parent.mkdir(exist_ok=True)
+        stamp.write_text(build.compiled_key(manifest, key))
     print(
         json.dumps(
             {
@@ -89,6 +115,21 @@ def main():
                 "objects": len(manifest["objects"]),
             }
         )
+    )
+
+
+def current(output, manifest, stamp, key):
+    if not manifest or not stamp.is_file() or stamp.read_text() != build.compiled_key(manifest, key):
+        return False
+    digest = manifest["packageSha256"]
+    package = output / digest
+    archived = output / "libraries" / f"{digest}.json"
+    return (
+        archived.is_file()
+        and json.loads(archived.read_text()) == manifest
+        and (package / "objects.json").is_file()
+        and (package / "licenses/objects.json").is_file()
+        and all((package / "objects" / f"{name}.bin").is_file() for name in manifest["objectParts"])
     )
 
 
