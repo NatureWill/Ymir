@@ -37,5 +37,5 @@ jobs:
       - run: bun run prepare:workcell
       - run: bun run prepare:assets
       - run: bun run check
-      - run: bun run test
       - run: bun run build
+      - run: bun run test

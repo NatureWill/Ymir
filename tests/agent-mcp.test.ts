@@ -813,7 +813,7 @@ describe('teleop daemon', () => {
     const { client } = await connect(new URL(server.mcpUrl!));
     const seen = await client.callTool({ name: 'observe', arguments: { frames: 1 } });
     expect(seen.content.find((block) => block.type === 'image')).toMatchObject({ mimeType: 'image/png' });
-  }, 20000);
+  }, 60000);
 
   test('pause and play are what status reports', async () => {
     const { session, server } = await daemon({ headless: true });

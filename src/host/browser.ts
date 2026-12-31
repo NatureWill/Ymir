@@ -72,7 +72,7 @@ async function launchWorkbench({ workbenchUrl, vlm }: SessionOptions) {
         '--ignore-gpu-blocklist',
         '--enable-unsafe-swiftshader',
         // Headless Chrome on Linux otherwise renders with SwiftShader even when a GPU is present.
-        ...(process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=gl-egl'] : []),
+        ...(process.platform === 'linux' && existsSync('/dev/dri') ? ['--use-gl=angle', '--use-angle=gl-egl'] : []),
       ],
     });
     return { browser, workbenchUrl, close };
