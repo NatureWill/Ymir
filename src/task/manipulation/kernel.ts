@@ -12,7 +12,7 @@ import type { CompiledProgram } from '../../ir/compiler';
 import { cosSin, orbitFrame } from '../../ir/motion';
 import { digits, type Digit, type TeleopSide } from './action';
 import { ContactGuard } from './feedback';
-import { MAX_SYNERGY, type TeleopLimb } from './hand';
+import { MAX_SYNERGY, type TeleopLimb } from '../../ir/hand';
 import {
   DEG,
   PROFILE_PARAMS,
@@ -34,7 +34,7 @@ import {
   resolveAnchorOffset,
   resolveSemanticAxes,
   solveArmIK,
-} from './posture';
+} from '../../ir/posture';
 import {
   Limb,
   add,
@@ -48,7 +48,7 @@ import {
   turned,
   type Axes,
   type Frame,
-} from '../teachers/limb';
+} from '../../robot/limb';
 
 export interface PolicyIntrinsic {
   step(tick: number, joints: number[], dt: number): Record<string, number> | undefined;

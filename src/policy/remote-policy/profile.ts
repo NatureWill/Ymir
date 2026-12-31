@@ -1,6 +1,6 @@
 import { sha256, type Workcell } from '../../sim/contract';
 import type { RemotePolicyTrace } from '../../sim/recording';
-import { brandLabel } from './registry';
+import { brandLabel } from '../../sim/brand';
 
 // The digest of the training geometry the joint PCHIP profiles were trained with, which a workcell profile that
 // states none of its own uses.

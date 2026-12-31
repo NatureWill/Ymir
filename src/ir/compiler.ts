@@ -1,9 +1,9 @@
 import type { Vec3 } from '../sim/contract';
 import { InputError } from '../sim/contract';
-import { digits, type Digit, type TeleopSide } from '../task/manipulation/action';
-import type { TeleopLimb } from '../task/manipulation/hand';
-import type { Kinematics } from '../task/manipulation/kinematics';
-import { DEG, PROFILE_PARAMS, axesAngleRad, local, rotX, rotY, rotZ, world } from '../task/manipulation/motion';
+import { digits, type Digit, type TeleopSide } from './intent';
+import type { TeleopLimb } from './hand';
+import type { Kinematics } from './kinematics';
+import { DEG, PROFILE_PARAMS, axesAngleRad, local, rotX, rotY, rotZ, world } from './frames';
 import {
   apertureToClosure,
   isSemanticTurn,
@@ -11,8 +11,8 @@ import {
   resolveAnchorOffset,
   resolveSemanticAxes,
   solveArmIK,
-} from '../task/manipulation/posture';
-import { add, clamp, length, scale, sub, turned, type Axes, type Frame } from '../task/teachers/limb';
+} from './posture';
+import { add, clamp, length, scale, sub, turned, type Axes, type Frame } from '../robot/limb';
 import {
   readManipulationIR,
   type ArmObjective,

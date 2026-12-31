@@ -1,6 +1,6 @@
 import type { Command, Vec3, Workcell } from '../sim/contract';
-import { clamp, dot, ease, length, scale, sub, unit, type Limb, type Move, type Pacing } from '../task/teachers/limb';
-import type { TeacherContext } from '../task/teachers/source';
+import { clamp, dot, ease, length, scale, sub, unit, type Limb, type Move, type Pacing } from '../robot/limb';
+import type { TeacherContext } from './context';
 
 // The human style of a teacher: how fast a person moves, the arches a hand draws, an arm that never comes to rest in
 // quite the same posture, and a free arm that stays alive. A run opts into it, and a teacher without a profile runs

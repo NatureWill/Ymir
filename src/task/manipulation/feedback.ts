@@ -1,8 +1,8 @@
 import { type Vec3 } from '../../sim/contract';
-import { DIGITS } from '../teachers/grip';
+import { DIGITS } from '../../robot/grip';
 import type { Measurement } from '../../sim/measurement';
 import { digits, type Digit, type Precision } from './action';
-import type { TeleopLimb } from './hand';
+import type { TeleopLimb } from '../../ir/hand';
 
 export function describeAxisDelta(v: Vec3) {
   const [ax, ay, az] = v.map(Math.abs);

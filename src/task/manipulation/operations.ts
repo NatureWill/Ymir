@@ -1,22 +1,11 @@
 import type { Vec3 } from '../../sim/contract';
-import { length, sub, type Frame, type Axes } from '../teachers/limb';
-import type { ManipulationIntent, TeleopSide, TeleopTargetSide } from './action';
-import { planFingers, type TeleopLimb } from './hand';
+import { length, sub, type Frame, type Axes } from '../../robot/limb';
+import type { ManipulationIntent, OperationStatus, TeleopSide, TeleopTargetSide } from './action';
+import { planFingers, type TeleopLimb } from '../../ir/hand';
 import { ContactGuard } from './feedback';
 import { at, axesAngleRad, DEG, planMotion } from './motion';
 
-export interface OperationStatus {
-  id: number;
-  side: TeleopTargetSide;
-  phase: 'pending' | 'running' | 'settling' | 'stopping' | 'finished' | 'rejected';
-  reason?: string;
-  startTick?: number;
-  endTick?: number;
-  limited: string[];
-  supportSatisfied?: boolean;
-  contactDigit?: string;
-  progress: Partial<Record<TeleopSide, { deltaM: Vec3; remainingM: number; remainingDeg: number; fingerErrorDeg?: number }>>;
-}
+export type { OperationStatus };
 
 interface Track {
   hand: TeleopLimb;

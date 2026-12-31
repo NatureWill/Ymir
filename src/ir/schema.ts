@@ -10,7 +10,7 @@ import {
   speedProfiles,
   type Digit,
   type TeleopSide,
-} from '../task/manipulation/action';
+} from './intent';
 
 const SideSchema = Type.Union([Type.Literal('left'), Type.Literal('right')]);
 const ArmSideSchema = Type.Union([Type.Literal('left'), Type.Literal('right'), Type.Literal('coop')]);

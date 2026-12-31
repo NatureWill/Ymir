@@ -1,4 +1,5 @@
-import type { ActionSource, TeacherContext } from './source';
+import type { TeacherContext } from '../../ir/context';
+import type { ActionSource } from '../../sim/controllers/actions';
 
 export { fingertips } from './fingertips';
 

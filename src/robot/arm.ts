@@ -1,5 +1,5 @@
 import type { Workcell } from '../sim/contract';
-import type { Engine, Executor } from './executors';
+import type { Engine, Executor } from './executor';
 
 // Command state of one arm under ROKAE constrained stream tracking. The reference
 // segment runs from the previous admitted target to the latest one.

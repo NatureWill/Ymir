@@ -1,7 +1,7 @@
 import { InputError, isObject, type Workcell } from '../../sim/contract';
 import type { RemotePolicyBlock, RemotePolicyEntry, RemotePolicyTrace } from '../../sim/recording';
-import type { Actuator, Geometry, RemotePolicyController, ControllerProfile } from './controller';
-import { brandLabel, tracePath } from './registry';
+import { brandLabel, tracePath } from '../../sim/brand';
+import type { Actuator, Geometry, RemotePolicyController, ControllerProfile } from './types';
 import {
   admit,
   admitted,

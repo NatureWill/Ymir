@@ -1,5 +1,5 @@
 import { InputError } from '../sim/contract';
-import { add, clamp, cross, dot, length, scale, sub, unit } from '../task/teachers/limb';
+import { add, clamp, cross, dot, length, scale, sub, unit } from '../robot/limb';
 import {
   done,
   goto,

@@ -14,7 +14,7 @@ import {
   type Workcell,
 } from './contract';
 import { defaultBackend, physicsBackend, type Backend } from '../physics/backend';
-import { remotePolicyBrand } from '../policy/remote-policy/registry';
+import { remotePolicyBrand } from './brand';
 import { checkGripEngine, readGloveGrip, type GloveGrip } from '../physics/glove-grip';
 import { readGoal } from './goal';
 import { ruleOf, type Goal } from './rules';
