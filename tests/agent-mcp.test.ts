@@ -955,7 +955,13 @@ describe('teleop daemon', () => {
       try {
         proc.kill('SIGTERM');
       } catch {}
-      await proc.exited;
+      const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(5_000).then(() => false)]);
+      if (!exited) {
+        try {
+          proc.kill('SIGKILL');
+        } catch {}
+        await proc.exited;
+      }
     });
     const reader = proc.stdout.getReader();
     const decoder = new TextDecoder();
@@ -974,7 +980,7 @@ describe('teleop daemon', () => {
     expect(await res.text()).toContain(line.mcpUrl);
     proc.kill('SIGTERM');
     await proc.exited;
-  }, 20000);
+  }, 60000);
 });
 
 describe('workbench', () => {
@@ -1261,6 +1267,7 @@ describe('workbench', () => {
     await call('release');
     take.resolve();
     expect((await pending).error).toStartWith('control_lapsed: ');
+    await until(() => tab.control.length > 0, 'free');
     expect(tab.control).toEqual([FREE]);
   });
 

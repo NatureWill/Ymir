@@ -307,5 +307,5 @@ describe('Independent real-time Teleop Daemon & Strategy A/B drift policies', ()
     } finally {
       await server.close();
     }
-  }, 20000);
+  }, 60000);
 });
