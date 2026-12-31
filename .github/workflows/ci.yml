@@ -38,6 +38,4 @@ jobs:
       - run: bun run prepare:assets
       - run: bun run check
       - run: bun run build
-      - name: Probe headless browser
-        run: bun run sim renderer inspect
       - run: bun run test
