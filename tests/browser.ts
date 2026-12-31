@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
-import { inWorkbench } from '../src/host/browser';
+import { inWorkbench, openWorkbenchSession } from '../src/host/browser';
 import { groundOf, localManifest, localPhysics, root } from '../src/host/local';
 import { isWithinReachZone, reachZoneOf } from '../src/scene/builder';
 import { readTrace } from '../src/policy/remote-policy/recording';
@@ -64,7 +64,8 @@ async function otherEngineRecording(path: string) {
   await Bun.write(path, JSON.stringify(recording));
   return recording;
 }
-const results = await inWorkbench(async (page) => {
+await using session = await openWorkbenchSession();
+const results = await session.inPage(async (page) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const sockets: string[] = [];
@@ -344,8 +345,7 @@ const results = await inWorkbench(async (page) => {
     notice
   );
   assert(!notice.includes('轨迹与记录一致'), notice);
-  await mkdir(join(root, 'artifacts/backends'), { recursive: true });
-  await page.screenshot({ path: join(root, 'artifacts/backends/playback.png') });
+  await page.screenshot({ path: join(out, 'playback.png') });
   // Saving a playback returns its recording.
   const otherDownload = page.waitForEvent('download');
   await page.locator('#export').click();
@@ -807,7 +807,7 @@ assert.deepEqual(gripped.gloveGrip, { friction: [1.8, 0.03, 0.003], condim: 6, n
 const pushTask = await Bun.file(join(root, 'examples/push.json')).json();
 for (const gloveGrip of [undefined, gripped.gloveGrip, 'off' as const]) {
   const expected = gloveGrip === 'off' ? undefined : gripped.gloveGrip;
-  await inWorkbench(
+  await session.inPage(
     async (page) => {
       const run = async (input: unknown, policy?: 'teacher') => {
         await page.evaluate(async ({ input, policy }) => void (await window.ymir!.load(input, 42, policy)), { input, policy });
@@ -821,14 +821,12 @@ for (const gloveGrip of [undefined, gripped.gloveGrip, 'off' as const]) {
       assert((await page.evaluate(() => window.ymir!.state().comparison))?.matches);
       assert.equal(canonical(await run(pushTask, 'teacher')), canonical(own));
     },
-    undefined,
-    undefined,
-    gloveGrip
+    { gloveGrip }
   );
 }
 // Every page opens with the housing on, whatever an earlier version stored in the browser. A page that cannot load it
 // opens all the same and says so, which also gives the bare robot to compare with. The sensor frame is the same in all.
-await inWorkbench(async (page) => {
+await session.inPage(async (page) => {
   const views = () =>
     page.evaluate(() => ({
       front: window.ymir!.capture('orbit', { eye: [1.9, -1.4, 1.35], lookAt: [0.15, 0, 0.69] }).png,
@@ -856,7 +854,7 @@ await inWorkbench(async (page) => {
 });
 // The Scene Builder places one more instance of a catalog object at each click of its card and at each drop of it on
 // the stage. The card counts the instances on the table, the list tells them apart, and every view draws them.
-const instances = await inWorkbench(async (page) => {
+const instances = await session.inPage(async (page) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const count = () => page.evaluate(() => window.ymir!.state().sample.objectPoses.length);
@@ -972,7 +970,7 @@ const instances = await inWorkbench(async (page) => {
 });
 // The Scene Builder draws the arms' reach zone as a dashed box in the Orbit view while it is open. The Head camera never
 // sees it, and the operator may still place an object outside it.
-const reachZone = await inWorkbench(async (page) => {
+const reachZone = await session.inPage(async (page) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const views = () =>
@@ -1057,7 +1055,7 @@ const refuseLoad = (page: Page) =>
   });
 // A scene built in Evaluate has no success rule and still runs with the model policy, during the edits and once saved.
 // Script debug opens on it and closes again. Save fits the typed name to a task id, and a failed save says so.
-const saved = await inWorkbench(async (page) => {
+const saved = await session.inPage(async (page) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const holds = (n: number) => page.waitForFunction((n) => window.ymir!.state().sample.objectPoses.length === n, n);
@@ -1121,6 +1119,7 @@ const saved = await inWorkbench(async (page) => {
   assert.deepEqual(errors, []);
   return await page.locator('#tasks [data-task^="file:"]').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.task));
 });
+await session.close();
 // The Scene Builder's agent, with the VLM's replies held here. A reply that calls no tool still applies the scene, a
 // scene that does not load keeps its error, and Save stops a run under way.
 await inWorkbench(
@@ -1185,3 +1184,4 @@ const report = {
 };
 await Bun.write(join(out, 'acceptance.json'), JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify({ directory: out, ...report }));
+if (Bun.env.YMIR_KEEP_ARTIFACTS !== '1') await rm(out, { recursive: true, force: true });

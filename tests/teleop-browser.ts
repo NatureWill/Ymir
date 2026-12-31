@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { WebSocketRoute } from 'playwright-core';
@@ -16,6 +16,7 @@ import { readRecording } from '../src/sim/recording';
 const directory = join(root, 'artifacts');
 await mkdir(directory, { recursive: true });
 const out = await mkdtemp(join(directory, 'teleop-acceptance-'));
+process.env.XDG_CONFIG_HOME = Bun.env.XDG_CONFIG_HOME = join(out, 'config');
 const spec = await localManifest();
 
 const calls = [
@@ -1101,7 +1102,8 @@ summary = await inWorkbench(async (page) => {
   startup: true,
 });
 } finally {
-  mockVlm.stop(true);
+  await mockVlm.stop(true);
 }
 
 console.log(JSON.stringify(summary, null, 2));
+if (Bun.env.YMIR_KEEP_ARTIFACTS !== '1') await rm(out, { recursive: true, force: true });

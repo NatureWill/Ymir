@@ -40,6 +40,7 @@ import {
   withTaskPrompt,
   type Actions,
 } from '../task/task';
+import { jobsOf, runBatch } from './batch';
 import { cliCommand, cliCommands, loadHostExtensions, replayHandler, type CliContext } from './cli-registry';
 import {
   installation,
@@ -71,7 +72,13 @@ const seedList = (text?: string) =>
       ? Array.from({ length: to - from + 1 }, (_, i) => from + i)
       : [NaN];
   });
-function settleTicksOf(value: string | undefined, physicsHz: number) {
+export function parseJobs(value?: string) {
+  return value === 'auto' ? 'auto' : jobsOf(Number(value ?? 1), 1);
+}
+
+export function settleTicksOf(value: string | undefined, physicsHz: number, complete = true) {
+  if (value !== undefined && !complete)
+    throw new InputError('/end-after-success', 'Only a complete episode can stop on success');
   if (value === undefined || value === 'off') return undefined;
   const seconds = Number(value);
   const ticks = Math.round(seconds * physicsHz);
@@ -1141,7 +1148,6 @@ async function main(argv: string[]) {
     readStyle(readPolicy(values.policy), values['teacher-style']);
     readInferenceMode(readPolicy(values.policy), statedMode);
     const devices = values.devices?.split(',');
-    const { runBatch } = await import('./batch');
     const spec = await localManifest(values.station);
     settleTicksOf(stop, spec.physicsHz);
     return runBatch([file, ...extra], spec, {
@@ -1162,7 +1168,7 @@ async function main(argv: string[]) {
       physics: values.physics?.split(','),
       repeat: values.repeat === undefined ? undefined : Number(values.repeat),
       seeds: seedList(values.seeds),
-      jobs: values.jobs === 'auto' ? 'auto' : Number(values.jobs ?? 1),
+      jobs: parseJobs(values.jobs),
       ...(devices && { devices }),
       motionSummary: values['motion-summary'],
       // An embedding program's batch runs its episodes through that program, where its rules are registered.
@@ -1388,9 +1394,7 @@ async function main(argv: string[]) {
       calibration: view === 'head' ? spec.camera.calibration : undefined,
     };
   }
-  const settleTicks = settleTicksOf(stop, spec.physicsHz);
-  if (stop !== undefined && ticks !== horizonTicks)
-    throw new InputError('/end-after-success', 'Only a complete episode can stop on success');
+  const settleTicks = settleTicksOf(stop, spec.physicsHz, ticks === horizonTicks);
   if (values.record && (seeds.length !== 1 || ticks !== horizonTicks))
     throw new InputError('/record', 'Select one seed and run the complete episode to record it');
   const engine = values.physics;

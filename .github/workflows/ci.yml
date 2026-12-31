@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Check public files
+        env:
+          YMIR_FORBIDDEN_IDENTIFIERS: ${{ secrets.YMIR_FORBIDDEN_IDENTIFIERS }}
+        run: bun scripts/check-public.ts
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            artifacts/object-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'uv.lock', 'scripts/prepare_workcell.py', 'assets/objects/**/*.json', 'tests/fixtures/**/*.json') }}
+      - run: bun install --frozen-lockfile
+      - run: uv sync --locked
+      - run: bun run prepare:workcell
+      - run: bun run prepare:assets
+      - run: bun run check
+      - run: bun run test
+      - run: bun run build

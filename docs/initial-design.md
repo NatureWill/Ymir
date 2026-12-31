@@ -11,6 +11,12 @@ This document specifies the implemented contracts of Ymir's open-source release 
 | 3. Browser Workbench & loopback relay | Share the exact same `Episode`, `TeleopRuntime`, and `Natura1Run` coordinator in-page through the loopback Bun relay. | Identical exposure ticks, action blocks, contacts, and verdicts between CLI and Chromium; full offline drop-to-replay compatibility. |
 | 4. Authoring, VLM tools & MCP control | Expose task/scene/object schemas, VLM scene composition and first-frame prompt rewriting, and leased Streamable HTTP MCP control. | Identical task validation and hash resolution across CLI and Workbench; strict operator override (**Stop and take over**) and lapse-gated agent execution. |
 
+### Headless Workbench sessions
+
+[`openWorkbenchSession`](../src/host/browser.ts) shares a Chromium process and a loopback server across scenarios. Each `inPage` call opens an isolated browser context with its own station and glove grip and closes it even if the scenario throws. Close the session with `close()` or `await using`. A different Workbench extension or server VLM configuration requires a separate session.
+
+Headless builds link immutable assets into a temporary directory and write independent workcell and installation manifests and station and library indexes. The production build copies the assets into `dist` and precompresses its bundles and binary files with Zstandard and gzip.
+
 ## End-to-end check
 
 `bun run sim e2e check` runs a fixed cohort of episodes ([`tests/e2e/cohort.json`](../tests/e2e/cohort.json)), one process per case, and compares each outcome against the tracked per-engine baseline ([`tests/e2e/baseline/`](../tests/e2e/baseline)) within the cohort's physical tolerances (`lengthM: 0.001`, `angleDeg: 2`, `ticks: 60`). [Implementation](../src/host/e2e.ts)
@@ -94,7 +100,7 @@ A workcell profile under [`workcells/`](../workcells/) describes one robot insta
 
 ## Scenes
 
-Scenes live in [`assets/scenes/`](../assets/scenes/) in meters with `+Z` up and the robot base at the origin. `workstation.json` defines the `0.500 m` tabletop with a `3.33 ms` (2-tick) critically damped `solref` contact time constant. Object libraries compile independently of the robot via `bun run prepare:assets` with content-addressed per-object caching under `artifacts/object-cache/.compiled/`.
+Scenes live in [`assets/scenes/`](../assets/scenes/) in meters with `+Z` up and the robot base at the origin. `workstation.json` defines the `0.500 m` tabletop with a `3.33 ms` (2-tick) critically damped `solref` contact time constant. Object libraries compile independently of the robot via `bun run prepare:assets` with content-addressed per-object caching under `artifacts/object-cache/.compiled/`. Repeat `--batch DIRECTORY:ID` to prepare multiple libraries in one invocation. Each library prints one JSON result. Preparation skips publication when the selected catalog, compiler and indexed manifest match the last build and the package files are present.
 
 Both physics hosts ([`src/physics/mujoco.ts`](../src/physics/mujoco.ts) and [`scripts/physics_sidecar.py`](../scripts/physics_sidecar.py)) compose a scene from `robot.xml`, the ground, and one MJCF document per object. `Dynamics.scene` and `Physics.scene` accept catalog names (`string[]`) or `SceneObjectRef` objects (`{ name, asset?, color? }`). Each host unpacks `objects/<asset>.xml` with its meshes and textures once per catalog object. A catalog object under its own name and color is included as its library wrote it. Every other instance gets a generated `objects/__inst_<name>.xml` (`instanceDocument`): only the first instance of an asset in the scene keeps the `<asset>` section, so all instances share one copy of the meshes, textures, and materials; inside `<worldbody>` and `<equality>` the `name`, `body1`, and `body2` attributes that equal the asset name or start with `<asset>_` take the instance name; `mesh=` and `material=` references stay unchanged. Each host binds an instance to the catalog entry of its asset under the instance name, and the scene cache key holds every object's `(name, asset, color)`.
 

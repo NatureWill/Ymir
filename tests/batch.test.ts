@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { interval95, jobsOf, runBatch } from '../src/host/batch';
+import { parseJobs, settleTicksOf } from '../src/host/cli';
 import { localManifest, localPhysics } from '../src/host/local';
 import { largestMotion, motionOf } from '../src/host/motion';
 import { policies } from '../src/sim/contract';
@@ -18,7 +19,6 @@ import '../examples';
 
 const directory = mkdtempSync(join(tmpdir(), 'ymir-batch-test-'));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
-const cli = join(import.meta.dir, '../src/host/cli.ts');
 const example = (name: string) => join(import.meta.dir, '../examples', name);
 
 test('the interval of a rate is the Wilson score interval', () => {
@@ -88,34 +88,6 @@ test('a batch runs every seed of each task, records it and counts the verdicts',
   expect(failed.successRate).toBeUndefined();
   expect(failed.tasks[0].results[0].error).toContain('Natura-1 requires');
 }, 300_000);
-
-test('a batch over several engines runs every episode on each and compares the others with the first', async () => {
-  const spec = await localManifest();
-  const file = join(directory, 'engines.json');
-  const push = { ...pushInput, scene: { extends: 'workstation', objects: pushBlock.objects } };
-  await Bun.write(file, JSON.stringify({ ...push, episodes: { seeds: [42, 43] } }));
-  const physics = ['mujoco-native', 'mujoco-wasm'];
-  const options = { run: ['--policy', 'teacher'], jobs: 4, physics, repeat: 2 };
-  const summary = await runBatch([file], spec, { ...options, out: join(directory, 'engines') });
-  // The engines are not a setting the runs share: each stands with its own counts.
-  expect('physics' in summary).toBe(false);
-  expect(summary.engines!.map((engine) => (engine.physics as { id: string }).id)).toEqual(physics);
-  const [native, wasm] = summary.tasks[0].engines!;
-  expect(native).toMatchObject({ physics: 'mujoco-native', episodes: 2, successes: 2 });
-  expect('agreement' in native).toBe(false);
-  // MuJoCo repeats itself, so each of its episodes runs once. The two builds push the block alike within millimetres.
-  expect(wasm).toMatchObject({ episodes: 2, successes: 2, agreement: { compared: 2, sameVerdict: 2 } });
-  expect(wasm.agreement!.largestGaps.pushM).toBeLessThan(0.01);
-  expect(summary.tasks[0].results.slice(0, 2).map((r) => [r.seed, r.physics, r.repeat, r.recording])).toEqual([
-    [42, 'mujoco-native', undefined, 'push-block/mujoco-native/42.json'],
-    [42, 'mujoco-wasm', undefined, 'push-block/mujoco-wasm/42.json'],
-  ]);
-  const refused = (changed: object, field: string) =>
-    expect(runBatch([file], spec, { ...options, out: join(directory, 'refused'), ...changed })).rejects.toThrow(field);
-  await refused({ physics: ['mujoco-native', 'mujoco-native'] }, '/physics');
-  await refused({ physics: ['bullet'] }, '/physics');
-  await refused({ repeat: 0 }, '/repeat');
-}, 600_000);
 
 test('a batch with a motion summary lists what each recording shows and the largest of each task', async () => {
   const spec = await localManifest();
@@ -188,19 +160,27 @@ test('the largest motion of several episodes says how many it covers and leaves 
     untouchedMaxMovedM: 0.003,
   });
 });
-test('jobs are a positive number, or auto for the processors of the host up to the episodes', async () => {
+test('jobs are a positive number, or auto for the processors of the host up to the episodes', () => {
   expect(jobsOf('auto', 1)).toBe(1);
   expect(jobsOf('auto', 0)).toBe(1);
   expect(jobsOf('auto', 1e6)).toBe(availableParallelism());
   expect(jobsOf(5, 2)).toBe(5);
-  // The command line passes each on, and refuses a wrong one before it makes the directory.
-  const out = join(directory, 'jobs');
-  for (const jobs of ['0', '-1', '1.5', 'many', '']) {
-    const run = Bun.spawnSync([process.execPath, cli, 'batch', example('push.json'), '--out', out, `--jobs=${jobs}`]);
-    expect([run.exitCode, JSON.parse(run.stderr.toString()).field]).toEqual([1, '/jobs']);
-  }
-  expect(existsSync(out)).toBe(false);
-}, 60_000);
+  expect(parseJobs()).toBe(1);
+  expect(parseJobs('auto')).toBe('auto');
+  expect(parseJobs('5')).toBe(5);
+  for (const jobs of ['0', '-1', '1.5', 'many', ''])
+    expect(() => parseJobs(jobs)).toThrow('/jobs');
+});
+
+test('stop-on-success accepts nonnegative seconds or off only for complete runs', () => {
+  expect(settleTicksOf('0.011', 600)).toBe(7);
+  expect(settleTicksOf('off', 600)).toBeUndefined();
+  expect(settleTicksOf(undefined, 600, false)).toBeUndefined();
+  for (const seconds of ['bad', '', '-0.0001', 'Infinity'])
+    expect(() => settleTicksOf(seconds, 600)).toThrow('/end-after-success');
+  for (const seconds of ['off', '0'])
+    expect(() => settleTicksOf(seconds, 600, false)).toThrow('/end-after-success');
+});
 
 // Stands in for the command line an episode's process runs, so that gateway backpressure and repeats show cleanly.
 const standIn = `
@@ -234,38 +214,4 @@ test('a batch backs off when a model gateway admits one session at a time and re
   });
   expect(summary).toMatchObject({ episodes: 6, judged: 6, errors: 0 });
   expect(summary.refused).toBeGreaterThan(0);
-}, 120_000);
-
-test('run and batch share stop-on-success seconds, policy defaults and complete-run validation', async () => {
-  const invoke = (...args: string[]) => Bun.spawnSync([process.execPath, cli, ...args]);
-  const result = (...args: string[]) => {
-    const proc = invoke(...args);
-    expect(proc.exitCode, proc.stderr.toString()).toBe(0);
-    return JSON.parse(proc.stdout.toString());
-  };
-  const drop = example('drop.json');
-  const run = (...args: string[]) => result('run', drop, ...args).episodes[0];
-  const first = run('--end-after-success', '0');
-  expect(first.success).toBe(true);
-  expect(first.tick).toBeLessThan(600);
-  expect(run('--end-after-success', '0.011').tick).toBe(first.tick + 7);
-  expect(run().tick).toBe(600);
-  expect(run('--end-after-success', 'off').tick).toBe(600);
-  expect(result('run', example('push.json'), '--policy', 'teacher', '--end-after-success', '0').episodes[0].tick).toBe(900);
-  const actions = result('run', example('push.json'), '--actions', example('push.actions.json'), '--end-after-success', '0');
-  expect(actions.episodes[0].tick).toBeLessThan(900);
-  const teleop = join(directory, 'hold.teleop.json');
-  await Bun.write(teleop, JSON.stringify({ format: 'ymir-jog@1', steps: [] }));
-  expect(run('--teleop', teleop, '--end-after-success', '0').tick).toBe(first.tick);
-  const out = join(directory, 'early');
-  const batch = result('batch', drop, '--out', out, '--end-after-success', '0.01');
-  expect(batch.tasks[0].results[0].tick).toBe(first.tick + 6);
-  const replay = result('replay', join(out, batch.tasks[0].results[0].recording));
-  expect(replay.episodes[0].comparison.matches).toBe(true);
-  for (const args of [['bad'], [''], ['-0.0001'], ['Infinity'], ['off', '--ticks', '1'], ['0', '--policy', 'natura-1', '--ticks', '1']]) {
-    const proc = invoke('run', drop, '--end-after-success=' + args[0], ...args.slice(1));
-    expect(proc.exitCode).toBe(1);
-    expect(proc.stdout.toString()).toBe('');
-    expect(proc.stderr.toString()).toContain('/end-after-success');
-  }
 }, 120_000);

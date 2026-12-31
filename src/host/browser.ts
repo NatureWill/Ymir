@@ -14,12 +14,22 @@ export interface HeadlessWorkbench {
   close: () => Promise<void>;
 }
 
-export async function openHeadlessWorkbench(
-  workbenchUrl?: string,
-  station?: string,
-  gloveGrip?: GloveGrip | 'off',
-  vlm?: ServerVlmConfig,
-): Promise<HeadlessWorkbench> {
+interface PageOptions {
+  station?: string;
+  gloveGrip?: GloveGrip | 'off';
+}
+
+export interface WorkbenchSession extends AsyncDisposable {
+  inPage<T>(run: (page: Page) => Promise<T>, options?: PageOptions): Promise<T>;
+  close(): Promise<void>;
+}
+
+interface SessionOptions {
+  workbenchUrl?: string;
+  vlm?: ServerVlmConfig;
+}
+
+async function launchWorkbench({ workbenchUrl, vlm }: SessionOptions) {
   const directory = await mkdtemp(join(tmpdir(), 'ymir-view-'));
   let server: ReturnType<typeof serve> | undefined;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
@@ -27,10 +37,13 @@ export async function openHeadlessWorkbench(
   const close = async () => {
     if (closed) return;
     closed = true;
-    server?.stop(true);
     if (browser) {
-      await Promise.race([browser.close().catch(() => {}), Bun.sleep(5_000)]);
+      const timeout = Promise.withResolvers<void>();
+      const timer = setTimeout(timeout.resolve, 5_000);
+      await Promise.race([browser.close().catch(() => {}), timeout.promise]);
+      clearTimeout(timer);
     }
+    await server?.stop(true);
     await rm(directory, { recursive: true, force: true }).catch(() => {});
   };
   const executablePath =
@@ -45,7 +58,7 @@ export async function openHeadlessWorkbench(
     ].find((p): p is string => !!p && existsSync(p));
   try {
     if (!workbenchUrl) {
-      await build(directory);
+      await build(directory, { precompress: false, linkWorkcell: true });
       server = serve(0, directory, undefined, undefined, vlm);
       workbenchUrl = String(server.url);
     }
@@ -62,7 +75,19 @@ export async function openHeadlessWorkbench(
         ...(process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=gl-egl'] : []),
       ],
     });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'en-US' });
+    return { browser, workbenchUrl, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+type Workbench = Awaited<ReturnType<typeof launchWorkbench>>;
+
+async function openPage({ browser, workbenchUrl }: Workbench, { station, gloveGrip }: PageOptions) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'en-US' });
+  try {
+    const page = await context.newPage();
     const url = new URL(workbenchUrl);
     if (!url.searchParams.has('renderer')) url.searchParams.set('renderer', 'webgl');
     if (station) url.searchParams.set('station', station);
@@ -83,9 +108,40 @@ export async function openHeadlessWorkbench(
     ]);
     if (!(await page.evaluate(() => !!window.ymir)))
       throw new Error(await page.locator('#message').innerText());
-    return { page, close };
+    return page;
   } catch (error) {
-    await close();
+    await context.close();
+    throw error;
+  }
+}
+
+export async function openWorkbenchSession(options: SessionOptions = {}): Promise<WorkbenchSession> {
+  const workbench = await launchWorkbench(options);
+  return {
+    async inPage(run, options = {}) {
+      const page = await openPage(workbench, options);
+      try {
+        return await run(page);
+      } finally {
+        await page.context().close();
+      }
+    },
+    close: workbench.close,
+    [Symbol.asyncDispose]: workbench.close,
+  };
+}
+
+export async function openHeadlessWorkbench(
+  workbenchUrl?: string,
+  station?: string,
+  gloveGrip?: GloveGrip | 'off',
+  vlm?: ServerVlmConfig,
+): Promise<HeadlessWorkbench> {
+  const workbench = await launchWorkbench({ workbenchUrl, vlm });
+  try {
+    return { page: await openPage(workbench, { station, gloveGrip }), close: workbench.close };
+  } catch (error) {
+    await workbench.close();
     throw error;
   }
 }
@@ -97,10 +153,6 @@ export async function inWorkbench<T>(
   gloveGrip?: GloveGrip | 'off',
   vlm?: ServerVlmConfig,
 ) {
-  const handle = await openHeadlessWorkbench(workbenchUrl, station, gloveGrip, vlm);
-  try {
-    return await run(handle.page);
-  } finally {
-    await handle.close();
-  }
+  await using session = await openWorkbenchSession({ workbenchUrl, vlm });
+  return await session.inPage(run, { station, gloveGrip });
 }

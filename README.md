@@ -155,6 +155,10 @@ bun run test:browser
 bun run sim e2e check --tier full --physics mujoco-wasm,mujoco-native --out artifacts/e2e-full
 ```
 
+Use `bun run test:changed --dry-run` to preview the tests selected for your branch and local edits, including untracked files. Omit `--dry-run` to run them. The comparison starts at the merge base with local `main`, or at `HEAD` when that base is unavailable. Shared code and unmapped files trigger the full Bun and Python suites. Workbench changes also select browser tests.
+
+`bun run test:browser` runs four suites in parallel. Failed suites keep their captures under `artifacts/*-acceptance-*`. Set `YMIR_KEEP_ARTIFACTS=1` to keep successful captures too.
+
 ## License & Notices
 
 Ymir is licensed under the [Apache License, Version 2.0](LICENSE). Bundled robot and camera component provenance and upstream license notices are documented in [`assets/hardware/notices/`](assets/hardware/notices/) and [`assets/housing/UPSTREAM.md`](assets/housing/UPSTREAM.md). The CC0-1.0 work-surface wood textures are documented in [`assets/looks/UPSTREAM.md`](assets/looks/UPSTREAM.md).

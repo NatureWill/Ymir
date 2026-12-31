@@ -1,5 +1,5 @@
-import { cp, mkdir, rename, utimes } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { cp, lstat, mkdir, rename, rm, symlink, utimes } from 'node:fs/promises';
+import { basename, dirname, resolve } from 'node:path';
 import { loadHostExtensions } from './cli-registry';
 import { localManifest, root, workcellDir, workcellProfile } from './local';
 import { profileAsset } from './workcell-profile';
@@ -9,7 +9,13 @@ export const dist = resolve(root, 'dist');
 // The files of a workcell profile's decorative housing and of the look of its work surface, by the asset's name.
 export const housingFiles = (asset: string) => [`${asset}-shell.json`, `${asset}-shell.bin`, `${asset}-chest-logo.png`];
 export const lookFiles = (look: string) => ['color', 'roughness', 'normal'].map((map) => `${look}_${map}.jpg`);
-export async function build(directory = dist) {
+
+export interface BuildOptions {
+  precompress?: boolean;
+  linkWorkcell?: boolean;
+}
+
+export async function build(directory = dist, { precompress: compress = true, linkWorkcell = false }: BuildOptions = {}) {
   await loadHostExtensions();
   const profile = workcellProfile(),
     installation = profile.installation;
@@ -113,14 +119,29 @@ export async function build(directory = dist) {
   const training = resolve(workcellDir, 'training-geometry.json');
   if (await Bun.file(training).exists()) assets.push([training, 'workcell/training-geometry.json']);
   assets.push(['node_modules/@msgpack/msgpack/LICENSE', 'licenses/msgpack.txt']);
+  const link = linkWorkcell && resolve(directory) !== dist;
   // Copied files keep their source times, so the server's ETags survive a rebuild.
-  for (const [from, to] of assets)
-    await cp(resolve(root, from), resolve(directory, to), { recursive: true, preserveTimestamps: true });
-  await Promise.all(
-    ['app.js', 'worker.js', ...assets.map(([, to]) => to)]
-      .filter((to) => /\.(mjb|bin|wasm|js)$/.test(to))
-      .map((to) => precompress(resolve(directory, to)))
-  );
+  for (const [from, to] of assets) {
+    const source = resolve(root, from);
+    const target = resolve(directory, to);
+    // Only link immutable payloads in disposable builds. Never write through a previous build's links.
+    if (/\.(bin|wasm|mjb)$|\/(objects|licenses)$/.test(to)) {
+      if (link) {
+        await mkdir(dirname(target), { recursive: true });
+        await rm(target, { recursive: true, force: true });
+        await symlink(source, target);
+        continue;
+      }
+      if ((await lstat(target, { throwIfNoEntry: false }))?.isSymbolicLink()) await rm(target);
+    }
+    await cp(source, target, { recursive: true, preserveTimestamps: true });
+  }
+  if (compress)
+    await Promise.all(
+      ['app.js', 'worker.js', ...assets.map(([, to]) => to)]
+        .filter((to) => /\.(mjb|bin|wasm|js)$/.test(to))
+        .map((to) => precompress(resolve(directory, to)))
+    );
   // The default station's workcell, and the installation the page and its worker read in place of the profile.
   for (const [name, value] of [
     ['workcell.json', spec],
