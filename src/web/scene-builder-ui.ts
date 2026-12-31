@@ -26,6 +26,7 @@ import {
 } from '../scene/builder';
 import { readOpenAiChatStream, runSceneAgent, type SceneAgentEvent } from '../scene/compose';
 import type { Key } from './locale';
+import { canSave, composeAction, type BuilderEvent, type BuilderPhase } from './mode-state';
 import type { ObjectThumbnailRenderer } from './thumbnails';
 import type { WorkcellView } from './view';
 import type { VlmSettingsStore } from './vlm-settings';
@@ -45,6 +46,9 @@ export interface SceneBuilderHost {
   onRewritePrompt: (onStatus: (text: string, tone: 'neutral' | 'ok' | 'error') => void) => Promise<void>;
   onClose: () => void;
   isLocked: () => boolean;
+  setupLocked: () => boolean;
+  builderPhase: () => BuilderPhase;
+  changeBuilder: (event: BuilderEvent) => boolean;
 }
 
 type DragSession =
@@ -74,7 +78,9 @@ type DragSession =
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export class SceneBuilderUI {
-  active = false;
+  get active() {
+    return this.host.builderPhase() !== 'closed';
+  }
   private ground!: SceneGround;
   private objects: SandboxObject[] = [];
   private selectedName?: string;
@@ -82,7 +88,6 @@ export class SceneBuilderUI {
   private category: ObjectCategory = 'all';
   private search = '';
   private sceneId = 'custom-scene';
-  private composing = false;
   private composeAbort?: AbortController;
   private composeTimer?: ReturnType<typeof setInterval>;
   private draggingCatalogName?: string;
@@ -90,7 +95,6 @@ export class SceneBuilderUI {
   private composeRun: Promise<void> = Promise.resolve();
   // Settles once every change so far is applied, with whether the last one was.
   private commitChain: Promise<boolean> = Promise.resolve(true);
-  private saving = false;
   private thumbObserver?: IntersectionObserver;
   private reachHinted = false;
 
@@ -99,8 +103,7 @@ export class SceneBuilderUI {
   }
 
   open(baseTask: Task, seed: number) {
-    if (this.active) return;
-    this.active = true;
+    if (!this.host.changeBuilder({ type: 'openBuilder', locked: this.host.setupLocked() })) return;
     this.ground = sceneGround(baseTask.scene);
     this.objects = extractSandboxObjects(baseTask, seed);
     this.selectedName = undefined;
@@ -128,8 +131,7 @@ export class SceneBuilderUI {
   }
 
   close(notify = true) {
-    if (!this.active) return;
-    this.active = false;
+    if (!this.host.changeBuilder({ type: 'closeBuilder' })) return;
     this.composeAbort?.abort();
     this.composeAbort = undefined;
     if (this.composeTimer) clearInterval(this.composeTimer);
@@ -152,7 +154,7 @@ export class SceneBuilderUI {
     el<HTMLInputElement>('sb-ai-prompt').placeholder = this.host.t('sbAiPlaceholder');
     el<HTMLInputElement>('sb-task-id').placeholder = this.host.t('sbTaskIdPlaceholder');
     el<HTMLTextAreaElement>('sb-task-prompt').placeholder = this.host.t('promptPlaceholder');
-    el('sb-ai-go').textContent = this.host.t(this.composing ? 'sbAiStop' : 'sbAiGenerate');
+    el('sb-ai-go').textContent = this.host.t(this.host.builderPhase() === 'composing' ? 'sbAiStop' : 'sbAiGenerate');
     if (!this.active) return;
     if (this.reachHinted) this.showReachHint(true);
     this.renderFilters();
@@ -211,25 +213,25 @@ export class SceneBuilderUI {
   // Saves the scene as it stands, once a running compose has stopped and every change is applied. A failure keeps the
   // Scene Builder open and says why.
   private async save() {
-    if (this.saving || !this.objects.length) return;
-    this.saving = true;
+    if (!this.host.changeBuilder({ type: 'save', objects: this.objects.length, locked: this.host.isLocked() })) return;
     this.syncSave();
     try {
       this.composeAbort?.abort();
       await this.composeRun;
       await this.commitChain;
+      if (this.host.builderPhase() !== 'saving') return;
       await this.host.onSaveTask(this.currentTask());
       this.close(false);
     } catch (err) {
+      this.host.changeBuilder({ type: 'saveFailed' });
       this.setStatus(err instanceof Error ? err.message : String(err), 'error');
     } finally {
-      this.saving = false;
       this.syncSave();
     }
   }
 
   private syncSave() {
-    el<HTMLButtonElement>('sb-save').disabled = this.saving || this.objects.length === 0;
+    el<HTMLButtonElement>('sb-save').disabled = !canSave(this.host.builderPhase(), this.objects.length);
   }
 
   private setStatus(text: string, tone: 'neutral' | 'ok' | 'error' = 'neutral') {
@@ -415,27 +417,32 @@ export class SceneBuilderUI {
   }
 
   private startAiCompose(usePickedOnly = false) {
-    if (this.composing) this.composeAbort?.abort();
-    else if (!this.saving) this.composeRun = this.runAiCompose(usePickedOnly);
+    const prompt = el<HTMLInputElement>('sb-ai-prompt');
+    const endpoint = this.host.getVlmStore().resolve('scene');
+    const locked = this.host.isLocked();
+    const action = composeAction(this.host.builderPhase(), {
+      locked,
+      instruction: prompt.value,
+      picked: this.pickedAssets.size,
+      configured: endpoint.configured && !!endpoint.model,
+    });
+    switch (action) {
+      case 'ignore': return;
+      case 'stop': return this.composeAbort?.abort();
+      case 'focusPrompt': return prompt.focus();
+      case 'settings':
+        this.setStatus(this.host.t('sbNeedVlm'), 'error');
+        return this.host.openSettings();
+      case 'start':
+        if (this.host.changeBuilder({ type: 'compose', locked }))
+          this.composeRun = this.runAiCompose(usePickedOnly, prompt.value.trim(), endpoint.model);
+    }
   }
 
-  private async runAiCompose(usePickedOnly: boolean) {
-    const instruction = el<HTMLInputElement>('sb-ai-prompt').value.trim();
+  private async runAiCompose(usePickedOnly: boolean, instruction: string, model: string) {
     const selectedAssets = [...this.pickedAssets];
-    if (!instruction && !selectedAssets.length) {
-      el<HTMLInputElement>('sb-ai-prompt').focus();
-      return;
-    }
-    const endpoint = this.host.getVlmStore().resolve('scene');
-    if (!endpoint.configured || !endpoint.model) {
-      this.setStatus(this.host.t('sbNeedVlm'), 'error');
-      this.host.openSettings();
-      return;
-    }
-
     const ac = new AbortController();
     this.composeAbort = ac;
-    this.composing = true;
     const startedAt = performance.now();
     const goBtn = el<HTMLButtonElement>('sb-ai-go');
     goBtn.textContent = this.host.t('sbAiStop');
@@ -450,7 +457,7 @@ export class SceneBuilderUI {
     const logStream = el('sb-log-stream');
     logBox.hidden = false;
     logDot.dataset.state = 'running';
-    logModel.textContent = endpoint.model;
+    logModel.textContent = model;
     logElapsed.textContent = '0.0s';
     logSteps.replaceChildren();
     logStream.textContent = '';
@@ -494,7 +501,7 @@ export class SceneBuilderUI {
           currentObjects: !usePickedOnly && this.objects.length ? this.objects : undefined,
           spec: this.host.getSpec(),
           ground: this.ground,
-          model: endpoint.model,
+          model,
         },
         async (messages, tools, callbacks) => {
           const response = await fetch('/vlm/chat', {
@@ -503,7 +510,7 @@ export class SceneBuilderUI {
             signal: ac.signal,
             body: JSON.stringify({
               body: {
-                model: endpoint.model,
+                model,
                 messages,
                 tools,
                 stream: true,
@@ -560,6 +567,7 @@ export class SceneBuilderUI {
       const summary = this.host.t('sbAiPlaced').replace('{n}', String(result.objects.length));
       this.setStatus(result.notes ? `${summary} · ${result.notes}` : summary, 'ok');
     } catch (err) {
+      if (this.composeAbort !== ac) return;
       logElapsed.textContent = `${((performance.now() - startedAt) / 1000).toFixed(1)}s`;
       if (ac.signal.aborted) {
         logDot.dataset.state = 'error';
@@ -569,13 +577,16 @@ export class SceneBuilderUI {
         this.setStatus(err instanceof Error ? err.message : String(err), 'error');
       }
     } finally {
-      if (this.composeTimer) clearInterval(this.composeTimer);
-      this.composeTimer = undefined;
-      this.composeAbort = undefined;
-      this.composing = false;
-      goBtn.textContent = this.host.t('sbAiGenerate');
-      goBtn.className = 'primary sb-ai-btn';
-      el<HTMLButtonElement>('sb-ai-compose').disabled = false;
+      // A closed builder may already have reopened and started a new run.
+      if (!this.composeAbort || this.composeAbort === ac) {
+        if (this.composeTimer) clearInterval(this.composeTimer);
+        this.composeTimer = undefined;
+        this.composeAbort = undefined;
+        this.host.changeBuilder({ type: 'composeEnded' });
+        goBtn.textContent = this.host.t('sbAiGenerate');
+        goBtn.className = 'primary sb-ai-btn';
+        el<HTMLButtonElement>('sb-ai-compose').disabled = false;
+      }
     }
   }
 
