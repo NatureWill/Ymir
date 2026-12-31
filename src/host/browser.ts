@@ -76,7 +76,12 @@ async function launchWorkbench({ workbenchUrl, vlm }: SessionOptions) {
           ? []
           : !Bun.env.CI && existsSync('/dev/dri/renderD128')
             ? ['--use-gl=angle', '--use-angle=gl-egl']
-            : ['--use-gl=angle', '--use-angle=swiftshader', '--disable-dev-shm-usage']),
+            : [
+                '--use-gl=angle',
+                '--use-angle=swiftshader',
+                '--disable-dev-shm-usage',
+                ...(Bun.env.CI ? ['--no-sandbox'] : []),
+              ]),
       ],
     });
     return { browser, workbenchUrl, close };
